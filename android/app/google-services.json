@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "842651029458",
+    "project_id": "food-delivery-app-48893",
+    "storage_bucket": "food-delivery-app-48893.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:842651029458:android:4e2d37451ca2fa5663c20b",
+        "android_client_info": {
+          "package_name": "com.hellofood.food_delivery_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBFub4hU6jWtmcQS5lMDsqDqGYtG055I6Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,156 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+
+import '../core/config.dart';
+import '../data/models.dart';
+import '../data/repository.dart';
+
+class CartLine {
+  CartLine(this.item, this.qty);
+  FoodItem item;
+  int qty;
+  double get total => item.price * qty;
+}
+
+/// Single-restaurant cart with promo codes and a full bill breakdown.
+class CartController extends ChangeNotifier {
+  Restaurant? restaurant;
+  final Map<String, CartLine> _lines = {};
+  Promo? promo;
+  PaymentMethod payment = PaymentMethod.cod;
+  String note = '';
+
+  List<CartLine> get lines => _lines.values.toList();
+  bool get isEmpty => _lines.isEmpty;
+  int get count => _lines.values.fold(0, (s, l) => s + l.qty);
+  int qtyOf(String foodId) => _lines[foodId]?.qty ?? 0;
+
+  /// True when [item] can be added without replacing the current cart.
+  bool fits(FoodItem item) => restaurant == null || restaurant!.id == item.restaurantId;
+
+  void add(FoodItem item, Restaurant from, {int qty = 1}) {
+    if (!fits(item)) clear(notify: false);
+    restaurant = from;
+    final line = _lines[item.id];
+    if (line == null) {
+      _lines[item.id] = CartLine(item, qty);
+    } else {
+      line.item = item;
+      line.qty += qty;
+    }
+    _revalidatePromo();
+    notifyListeners();
+  }
+
+  void setQty(String foodId, int qty) {
+    final line = _lines[foodId];
+    if (line == null) return;
+    if (qty <= 0) {
+      _lines.remove(foodId);
+    } else {
+      line.qty = qty;
+    }
+    if (_lines.isEmpty) {
+      restaurant = null;
+      promo = null;
+    }
+    _revalidatePromo();
+    notifyListeners();
+  }
+
+  void increment(String foodId) => setQty(foodId, qtyOf(foodId) + 1);
+  void decrement(String foodId) => setQty(foodId, qtyOf(foodId) - 1);
+
+  void clear({bool notify = true}) {
+    _lines.clear();
+    restaurant = null;
+    promo = null;
+    note = '';
+    if (notify) notifyListeners();
+  }
+
+  /// Applies [code]; returns an error message, or null on success.
+  String? applyPromo(String code) {
+    final p = promoByCode(code);
+    if (p == null) return 'That code is not valid';
+    if (!p.isEligible(subtotal)) {
+      return 'Add items worth ${_rupees(p.minOrder - subtotal)} more to use ${p.code}';
+    }
+    promo = p;
+    notifyListeners();
+    return null;
+  }
+
+  void removePromo() {
+    promo = null;
+    notifyListeners();
+  }
+
+  void setPayment(PaymentMethod method) {
+    payment = method;
+    notifyListeners();
+  }
+
+  void _revalidatePromo() {
+    if (promo != null && !promo!.isEligible(subtotal)) promo = null;
+  }
+
+  // ---- Bill -------------------------------------------------------------
+  double get subtotal => _lines.values.fold(0.0, (s, l) => s + l.total);
+  double get baseDeliveryFee => restaurant?.deliveryFee ?? 0;
+  bool get freeDelivery => promo?.freeDelivery ?? false;
+  double get deliveryFee => freeDelivery ? 0 : baseDeliveryFee;
+  double get platformFee => isEmpty ? 0 : AppConfig.platformFee;
+  double get discount => promo?.discountFor(subtotal) ?? 0;
+  double get taxes => _round(math.max(0, subtotal - discount) * AppConfig.taxRate);
+  double get total => _round(subtotal - discount + deliveryFee + platformFee + taxes);
+  double get savings => discount + (freeDelivery ? baseDeliveryFee : 0);
+
+  static double _round(double v) => (v * 100).round() / 100;
+  static String _rupees(double v) => '₹${v.ceil()}';
+
+  /// Snapshot of the cart as an order ready to be placed.
+  FoodOrder buildOrder(AppUser customer, Address address) {
+    final r = restaurant!;
+    final prep = (r.deliveryMinutes * 0.55).round();
+    return FoodOrder(
+      id: newOrderId(),
+      customerId: customer.id,
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      restaurantId: r.id,
+      restaurantName: r.name,
+      restaurantEmoji: r.emoji,
+      restaurantColor: r.color,
+      restaurantAddress: r.address,
+      restaurantOwnerId: r.ownerId,
+      lines: _lines.values
+          .map((l) => OrderLine(
+                foodId: l.item.id,
+                name: l.item.name,
+                emoji: l.item.emoji,
+                color: l.item.color,
+                price: l.item.price,
+                qty: l.qty,
+                isVeg: l.item.isVeg,
+              ))
+          .toList(),
+      subtotal: subtotal,
+      deliveryFee: deliveryFee,
+      platformFee: platformFee,
+      taxes: taxes,
+      discount: discount,
+      total: total,
+      promoCode: promo?.code,
+      address: address,
+      payment: payment,
+      status: OrderStatus.placed,
+      createdAtMs: nowMs(),
+      statusTimes: {OrderStatus.placed.name: nowMs()},
+      note: note.trim(),
+      prepMinutes: prep,
+      travelMinutes: math.max(8, r.deliveryMinutes - prep),
+    );
+  }
+}

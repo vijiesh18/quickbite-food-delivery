@@ -1,0 +1,35 @@
+{
+    "name": "QuickBite",
+    "short_name": "QuickBite",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#FF4B3A",
+    "theme_color": "#FF4B3A",
+    "description": "Order food, run your restaurant, or deliver. One app for customers, restaurant partners and riders.",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

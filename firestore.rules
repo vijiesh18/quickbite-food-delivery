@@ -1,0 +1,84 @@
+rules_version = '2';
+
+// Security rules for the QuickBite Firestore data model.
+// Deploy with:  firebase deploy --only firestore:rules
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasRole(role) {
+      return signedIn() && profile().role == role;
+    }
+
+    function restaurantDoc(rid) {
+      return get(/databases/$(database)/documents/restaurants/$(rid)).data;
+    }
+
+    // A partner may manage their own restaurant, or an unclaimed sample one.
+    function canManageRestaurant(rid) {
+      let owner = restaurantDoc(rid).ownerId;
+      return hasRole('restaurant') && (owner == request.auth.uid || owner == null);
+    }
+
+    // ---- Users -----------------------------------------------------------------
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role in ['customer', 'restaurant', 'rider'];
+      // Users can edit their profile but never change their role.
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role == resource.data.role;
+    }
+
+    // ---- Catalog ---------------------------------------------------------------
+    match /restaurants/{rid} {
+      allow read: if true;
+      allow create: if hasRole('restaurant')
+        && (request.resource.data.ownerId == request.auth.uid || request.resource.data.ownerId == null);
+      allow update: if hasRole('restaurant') && (
+        resource.data.ownerId == request.auth.uid ||
+        // Claiming an unclaimed restaurant.
+        (resource.data.ownerId == null && request.resource.data.ownerId == request.auth.uid)
+      );
+    }
+
+    match /foods/{fid} {
+      allow read: if true;
+      allow create, update: if canManageRestaurant(request.resource.data.restaurantId);
+      allow delete: if canManageRestaurant(resource.data.restaurantId);
+    }
+
+    // ---- Orders ----------------------------------------------------------------
+    match /orders/{oid} {
+      allow create: if signedIn()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'placed';
+
+      allow read: if signedIn() && (
+        resource.data.customerId == request.auth.uid ||
+        resource.data.restaurantOwnerId == request.auth.uid ||
+        // Riders need to see open jobs and their own deliveries.
+        hasRole('rider')
+      );
+
+      allow update: if signedIn() && (
+        // Customer: cancel before confirmation, or rate after delivery.
+        (resource.data.customerId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'statusTimes', 'updatedAt', 'rating'])
+          && (request.resource.data.status == resource.data.status
+            || (resource.data.status == 'placed' && request.resource.data.status == 'cancelled'))) ||
+        // Restaurant owner: move the order through the kitchen.
+        resource.data.restaurantOwnerId == request.auth.uid ||
+        // Rider: take an unassigned job, then update their own delivery.
+        (hasRole('rider') && (resource.data.riderId == null || resource.data.riderId == request.auth.uid))
+      );
+    }
+  }
+}

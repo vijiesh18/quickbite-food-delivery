@@ -1,0 +1,67 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../state/cart.dart';
+import '../../state/customer_nav.dart';
+import '../shared/profile_page.dart';
+import 'cart_page.dart';
+import 'home_page.dart';
+import 'orders_page.dart';
+import 'search_page.dart';
+
+class CustomerShell extends StatelessWidget {
+  const CustomerShell({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final nav = context.watch<CustomerNav>();
+    final count = context.select<CartController, int>((c) => c.count);
+
+    Widget cartIcon(IconData icon) => Badge(
+          isLabelVisible: count > 0,
+          label: Text('$count'),
+          child: Icon(icon),
+        );
+
+    return Scaffold(
+      body: IndexedStack(
+        index: nav.tab,
+        children: [
+          const HomePage(),
+          SearchPage(key: ValueKey('search-${nav.searchNonce}'), initialCategory: nav.searchCategory),
+          const CartPage(),
+          const OrdersPage(),
+          const ProfilePage(),
+        ],
+      ),
+      bottomNavigationBar: DecoratedBox(
+        decoration: const BoxDecoration(
+          boxShadow: [BoxShadow(color: Color(0x11000000), blurRadius: 20, offset: Offset(0, -4))],
+        ),
+        child: NavigationBar(
+          selectedIndex: nav.tab,
+          onDestinationSelected: nav.go,
+          destinations: [
+            const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Home'),
+            const NavigationDestination(icon: Icon(Icons.search_rounded), label: 'Search'),
+            NavigationDestination(
+              icon: cartIcon(Icons.shopping_bag_outlined),
+              selectedIcon: cartIcon(Icons.shopping_bag_rounded),
+              label: 'Cart',
+            ),
+            const NavigationDestination(
+              icon: Icon(Icons.receipt_long_outlined),
+              selectedIcon: Icon(Icons.receipt_long_rounded),
+              label: 'Orders',
+            ),
+            const NavigationDestination(
+              icon: Icon(Icons.person_outline_rounded),
+              selectedIcon: Icon(Icons.person_rounded),
+              label: 'Account',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
