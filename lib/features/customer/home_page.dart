@@ -16,6 +16,9 @@ import '../../state/customer_nav.dart';
 import '../../state/session.dart';
 import '../shared/order_widgets.dart';
 import 'addresses_page.dart';
+import 'assistant_page.dart';
+import 'group_order_page.dart';
+import 'surplus_page.dart';
 import 'food_widgets.dart';
 import 'order_tracking_page.dart';
 import 'restaurant_page.dart';
@@ -130,6 +133,7 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         const SliverToBoxAdapter(child: _ActiveOrderBanner()),
+        const SliverToBoxAdapter(child: _SmartActions()),
         const SliverToBoxAdapter(child: _PromoCarousel()),
         const SliverToBoxAdapter(child: SectionHeader(title: 'Explore by category', padding: EdgeInsets.fromLTRB(20, 22, 12, 12))),
         SliverToBoxAdapter(
@@ -160,6 +164,28 @@ class _HomePageState extends State<HomePage> {
                 itemCount: popular.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 14),
                 itemBuilder: (context, i) => PopularFoodCard(item: popular[i]),
+              ),
+            ),
+          ),
+        ],
+        if (catalog.nearbyDeals.isNotEmpty) ...[
+          SliverToBoxAdapter(
+            child: SectionHeader(
+              title: 'Save food, save money 🌱',
+              action: 'See all',
+              onAction: () => Navigator.of(context).push(slideRoute(const SurplusPage())),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: 232,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+                itemCount: catalog.nearbyDeals.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 14),
+                itemBuilder: (context, i) =>
+                    SurplusDealCard(deal: catalog.nearbyDeals[i].deal, km: catalog.nearbyDeals[i].km),
               ),
             ),
           ),
@@ -485,6 +511,96 @@ class _CategoryBubble extends StatelessWidget {
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.body),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The two "next level" shortcuts: the AI food assistant and group orders.
+class _SmartActions extends StatelessWidget {
+  const _SmartActions();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: _ActionTile(
+              gradient: AppColors.brandGradient,
+              emoji: '✨',
+              title: 'Ask QuickBite AI',
+              subtitle: 'Say what you crave',
+              light: true,
+              onTap: () => Navigator.of(context).push(slideRoute(const AssistantPage())),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            flex: 2,
+            child: _ActionTile(
+              color: AppColors.info.withValues(alpha: 0.12),
+              emoji: '👥',
+              title: 'Group order',
+              subtitle: 'Join with a code',
+              onTap: () => showJoinGroupDialog(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ActionTile extends StatelessWidget {
+  const _ActionTile({
+    required this.emoji,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.gradient,
+    this.color,
+    this.light = false,
+  });
+  final String emoji;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final Gradient? gradient;
+  final Color? color;
+  final bool light;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = light ? Colors.white : AppColors.ink;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Ink(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(gradient: gradient, color: color, borderRadius: BorderRadius.circular(20)),
+          child: Row(
+            children: [
+              Text(emoji, style: const TextStyle(fontSize: 26)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: 14)),
+                    Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: fg.withValues(alpha: 0.8), fontSize: 11.5)),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -8,6 +8,7 @@ import '../../core/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repository.dart';
 import '../../state/session.dart';
+import 'demand_map.dart';
 
 class RiderJobsPage extends StatelessWidget {
   const RiderJobsPage({
@@ -75,22 +76,37 @@ class RiderJobsPage extends StatelessWidget {
                   : Live<List<FoodOrder>>(
                       stream: repo.watchAvailableJobs,
                       builder: (context, jobs) {
-                        if (jobs.isEmpty) {
-                          return const EmptyState(
-                            emoji: '📭',
-                            title: 'No requests right now',
-                            message: 'New delivery requests pop up here automatically. Stay online!',
-                          );
-                        }
-                        return ListView.builder(
+                        return ListView(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                          itemCount: jobs.length,
-                          itemBuilder: (_, i) => _JobCard(
-                            key: ValueKey(jobs[i].id),
-                            order: jobs[i],
-                            blocked: hasActiveJob,
-                            onAccepted: onAccepted,
-                          ),
+                          children: [
+                            if (jobs.isEmpty) ...[
+                              const AppCard(
+                                margin: EdgeInsets.only(bottom: 14),
+                                child: Row(
+                                  children: [
+                                    Text('📭', style: TextStyle(fontSize: 34)),
+                                    SizedBox(width: 14),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text('No requests right now', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                                          SizedBox(height: 2),
+                                          Text('New delivery requests pop up here automatically. Wait near the busy spots below.',
+                                              style: TextStyle(color: AppColors.muted, fontSize: 12.5, height: 1.35)),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const DemandMapCard(),
+                            ] else ...[
+                              for (final j in jobs)
+                                _JobCard(key: ValueKey(j.id), order: j, blocked: hasActiveJob, onAccepted: onAccepted),
+                              const DemandMapCard(),
+                            ],
+                          ],
                         );
                       },
                     ),

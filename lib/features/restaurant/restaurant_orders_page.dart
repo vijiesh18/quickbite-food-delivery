@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/format.dart';
 import '../../core/location.dart';
+import '../shared/handover.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/models.dart';
@@ -224,6 +225,20 @@ class _OrderTicket extends StatefulWidget {
 class _OrderTicketState extends State<_OrderTicket> {
   bool _busy = false;
 
+  Future<void> _collected(FoodOrder o) async {
+    final ok = await askHandoverCode(context, expected: o.handoverCode, title: 'Customer collected?');
+    if (!ok || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await context.read<AppRepository>().completeHandover(o.id, handover: 'code');
+      if (mounted) showSnack(context, 'Collected. One more meal saved! 🌱');
+    } on AppException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _move(OrderStatus next) async {
     if (next == OrderStatus.cancelled) {
       final ok = await confirmDialog(
@@ -258,6 +273,8 @@ class _OrderTicketState extends State<_OrderTicket> {
               Text('#${o.id}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
               const SizedBox(width: 8),
               Text(timeAgo(o.createdAt), style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+              if (o.isPickup) ...[const SizedBox(width: 6), const _Tag('🌱 Pickup', AppColors.success)],
+              if (o.isGroup) ...[const SizedBox(width: 6), const _Tag('👥 Group', AppColors.info)],
               const Spacer(),
               StatusChip(status: o.status),
             ],
@@ -345,9 +362,16 @@ class _OrderTicketState extends State<_OrderTicket> {
           height: 48,
           onPressed: () => _move(OrderStatus.preparing),
         );
+      case OrderStatus.ready when o.isPickup:
+        return GradientButton(
+          label: 'Customer collected · enter code',
+          icon: Icons.verified_rounded,
+          height: 48,
+          onPressed: () => _collected(o),
+        );
       case OrderStatus.preparing:
         return GradientButton(
-          label: 'Mark ready for pickup',
+          label: o.isPickup ? 'Ready for the customer' : 'Mark ready for pickup',
           icon: Icons.shopping_bag_rounded,
           height: 48,
           onPressed: () => _move(OrderStatus.ready),
@@ -360,9 +384,8 @@ class _OrderTicketState extends State<_OrderTicket> {
       case OrderStatus.pickedUp:
         return _note('🛵  Out for delivery with ${o.riderName ?? 'rider'}', AppColors.primary);
       case OrderStatus.delivered:
-        final at = o.timeOf(OrderStatus.delivered);
         return _note(
-          '✅  Delivered${at == null ? '' : ' at ${clockTime(at)}'}${o.rating == null ? '' : '  •  Rated ${o.rating}★'}',
+          '✅  ${handoverLabel(o)}${o.rating == null ? '' : '  •  Rated ${o.rating}★'}',
           AppColors.success,
         );
       case OrderStatus.cancelled:
@@ -375,6 +398,19 @@ class _OrderTicketState extends State<_OrderTicket> {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
         child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13)),
+      );
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag(this.text, this.color);
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6)),
+        child: Text(text, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700)),
       );
 }
 

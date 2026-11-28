@@ -72,6 +72,38 @@ abstract class AppRepository {
   Future<void> updateRiderLocation(String orderId, GeoPoint at, {double? heading, double? progress});
   Future<void> rateOrder(String orderId, int rating);
 
+  /// Marks a delivery done once the rider has the customer's code ('otp') or,
+  /// if nobody answered, a photo of where the order was left ('photo').
+  /// Restaurants confirm a pickup with the customer's code ('code').
+  Future<void> completeHandover(String orderId, {required String handover, String? photo});
+
+  // ---- Delivery chat ----------------------------------------------------------
+  Stream<List<ChatMessage>> watchMessages(String orderId);
+  Future<void> sendMessage(String orderId, ChatMessage message);
+
+  // ---- Rider demand map -------------------------------------------------------
+  /// Orders placed in the last few hours, for the riders' demand map.
+  Stream<List<FoodOrder>> watchRecentOrders();
+
+  // ---- Group orders -----------------------------------------------------------
+  Future<GroupCart> createGroup(AppUser host, Restaurant restaurant);
+  Stream<GroupCart?> watchGroup(String code);
+  Future<void> joinGroup(String code, AppUser user);
+  Future<void> setGroupItem(String code, AppUser user, FoodItem food, int qty);
+  Future<void> setGroupDetails(String code, {String? hostUpi, GroupStatus? status});
+  Future<void> markGroupPaid(String code, String uid, bool paid);
+
+  /// Places the host's order for the whole group and closes the cart.
+  Future<String> placeGroupOrder(String code, FoodOrder order);
+
+  // ---- Surplus food deals -----------------------------------------------------
+  Stream<List<SurplusDeal>> watchDeals();
+  Future<void> saveDeal(SurplusDeal deal);
+  Future<void> deleteDeal(String dealId);
+
+  /// Takes one portion of [dealId] and places the pickup [order] for it.
+  Future<String> reserveDeal(String dealId, FoodOrder order);
+
   // ---- Demo-only knobs (no-ops for real backends) -------------------------
   bool get simulateFulfilment => false;
   set simulateFulfilment(bool value) {}
@@ -89,6 +121,12 @@ List<FoodOrder> newestFirst(Iterable<FoodOrder> orders) =>
     orders.toList()..sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
 
 const jobStatuses = {OrderStatus.accepted, OrderStatus.preparing, OrderStatus.ready};
+
+/// Short, easy-to-type group codes like `K7QM2D`.
+String newGroupCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return List.generate(6, (_) => chars[_rand.nextInt(chars.length)]).join();
+}
 
 /// How far (0–1) a simulated rider moves along the route each second: longer
 /// trips take longer, so the demo feels like the distance it shows.

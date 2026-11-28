@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_host.dart';
+import 'state/customer_nav.dart';
 import 'firebase_options.dart';
 
 /// Pass `--dart-define=DEMO=true` to build a demo-only app (no Firebase).
@@ -35,6 +36,9 @@ Future<void> main() async {
 
   // On the web, a link ending in `?demo` opens straight into the demo.
   final demoLink = kIsWeb && Uri.base.queryParameters.containsKey('demo');
+  // A group-order invite link: `?group=K7QM2D`.
+  final group = kIsWeb ? Uri.base.queryParameters['group'] : null;
+  if (group != null && RegExp(r'^[A-Za-z0-9]{6}$').hasMatch(group)) pendingGroupCode = group.toUpperCase();
 
   runApp(AppHost(prefs: prefs, liveAvailable: liveAvailable, startInDemo: demoLink));
 }

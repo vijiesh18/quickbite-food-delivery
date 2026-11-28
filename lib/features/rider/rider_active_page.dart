@@ -11,6 +11,9 @@ import '../../core/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repository.dart';
 import '../../state/rider_tracker.dart';
+import '../../core/routes.dart';
+import '../shared/chat_page.dart';
+import '../shared/handover.dart';
 import '../shared/live_map.dart';
 import '../shared/order_widgets.dart';
 import 'rider_shell.dart';
@@ -67,10 +70,51 @@ class _RiderActivePageState extends State<RiderActivePage> {
       );
       if (!ok || !mounted) return;
     }
+    if (!mounted) return;
+    final demo = context.read<AppRepository>().isDemo;
+    final how = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Hand over the order', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              Text(
+                'Ask ${o.customerName} for the 4-digit delivery code in their app.'
+                '${demo && o.handoverCode.isNotEmpty ? '\nDemo hint: the code is ${o.handoverCode}.' : ''}',
+                style: const TextStyle(color: AppColors.body, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              GradientButton(label: 'Enter delivery code', icon: Icons.pin_rounded, onPressed: () => Navigator.pop(ctx, 'otp')),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'photo'),
+                icon: const Icon(Icons.photo_camera_rounded),
+                label: const Text('Customer not answering? Leave it and take a photo'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (how == null || !mounted) return;
+    String? photo;
+    if (how == 'otp') {
+      final ok = await askHandoverCode(context, expected: o.handoverCode, title: 'Delivery code');
+      if (!ok) return;
+    } else {
+      photo = await takeProofPhoto(context);
+      if (photo == null) return;
+    }
+    if (!mounted) return;
     final trip = context.read<TripController>();
     await _run(() async {
       trip.stop();
-      await context.read<AppRepository>().updateOrderStatus(o.id, OrderStatus.delivered);
+      await context.read<AppRepository>().completeHandover(o.id, handover: how, photo: photo);
     });
     if (mounted) {
       showSnack(context, '🎉 Delivered! ${money(o.riderPayout)} added to your earnings.');
@@ -179,7 +223,19 @@ class _RiderActivePageState extends State<RiderActivePage> {
                   subtitle: [o.address.full, if (o.address.instructions.isNotEmpty) '📝 ${o.address.instructions}'].join('\n'),
                   done: false,
                   active: pickedUp,
-                  trailing: CallButton(name: o.customerName, phone: o.customerPhone),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Chat with ${o.customerName}',
+                        onPressed: () => Navigator.of(context).push(slideRoute(ChatPage(order: o))),
+                        style: IconButton.styleFrom(backgroundColor: AppColors.info.withValues(alpha: 0.12)),
+                        icon: const Icon(Icons.chat_bubble_rounded, color: AppColors.info, size: 20),
+                      ),
+                      const SizedBox(width: 4),
+                      CallButton(name: o.customerName, phone: o.customerPhone),
+                    ],
+                  ),
                 ),
               ],
             ),

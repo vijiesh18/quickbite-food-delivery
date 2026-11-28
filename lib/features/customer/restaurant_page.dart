@@ -8,6 +8,7 @@ import '../../core/widgets.dart';
 import '../../data/models.dart';
 import '../../state/catalog.dart';
 import 'food_widgets.dart';
+import 'group_order_page.dart';
 
 class RestaurantPage extends StatefulWidget {
   const RestaurantPage({super.key, required this.restaurantId});
@@ -192,6 +193,17 @@ class _InfoCard extends StatelessWidget {
           ] else if (r.offer != null) ...[
             const SizedBox(height: 12),
             InfoBanner(icon: Icons.local_offer_rounded, text: '${r.offer} • apply a code at checkout'),
+          ],
+          if (r.canOrder) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => startGroupOrder(context, r),
+                icon: const Icon(Icons.groups_rounded),
+                label: const Text('Order with friends · split the bill'),
+              ),
+            ),
           ],
         ],
       ),

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart' hide GeoPoint;
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
 import '../core/geo.dart';
 import 'models.dart';
@@ -34,6 +35,8 @@ class FirebaseRepository extends AppRepository {
   CollectionReference<Map<String, dynamic>> get _restaurants => _db.collection('restaurants');
   CollectionReference<Map<String, dynamic>> get _foods => _db.collection('foods');
   CollectionReference<Map<String, dynamic>> get _orders => _db.collection('orders');
+  CollectionReference<Map<String, dynamic>> get _groups => _db.collection('groups');
+  CollectionReference<Map<String, dynamic>> get _deals => _db.collection('deals');
 
   @override
   bool get isDemo => false;
@@ -291,9 +294,49 @@ class FirebaseRepository extends AppRepository {
         return data == null ? null : FoodOrder.fromMap(d.id, data);
       }));
 
+  /// The customer's own orders plus group orders they are a member of.
   @override
-  Stream<List<FoodOrder>> watchCustomerOrders(String customerId) =>
-      _whileSignedIn(() => _orders.where('customerId', isEqualTo: customerId).snapshots().map(_orderList));
+  Stream<List<FoodOrder>> watchCustomerOrders(String customerId) {
+    final own = _whileSignedIn(() => _orders.where('customerId', isEqualTo: customerId).snapshots().map(_orderList));
+    final shared =
+        _whileSignedIn(() => _orders.where('memberIds', arrayContains: customerId).snapshots().map(_orderList));
+    return _mergeOrders(own, shared);
+  }
+
+  static Stream<List<FoodOrder>> _mergeOrders(Stream<List<FoodOrder>> a, Stream<List<FoodOrder>> b) {
+    List<FoodOrder>? la, lb;
+    final subs = <StreamSubscription<List<FoodOrder>>>[];
+    late final StreamController<List<FoodOrder>> out;
+    void push() {
+      if (la == null || lb == null) return;
+      final byId = {for (final o in [...la!, ...lb!]) o.id: o};
+      out.add(newestFirst(byId.values));
+    }
+
+    out = StreamController<List<FoodOrder>>(
+      onListen: () {
+        subs.add(a.listen((v) {
+          la = v;
+          push();
+        }, onError: out.addError));
+        // Group orders are extra: if that query fails, still show own orders.
+        subs.add(b.listen((v) {
+          lb = v;
+          push();
+        }, onError: (Object e) {
+          debugPrint('Group orders unavailable: $e');
+          lb ??= const [];
+          push();
+        }));
+      },
+      onCancel: () async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+      },
+    );
+    return out.stream;
+  }
 
   @override
   Stream<List<FoodOrder>> watchRestaurantOrders(AppUser owner) => _whileSignedIn(() => _orders
@@ -305,7 +348,7 @@ class FirebaseRepository extends AppRepository {
   Stream<List<FoodOrder>> watchAvailableJobs() => _whileSignedIn(() => _orders
       .where('status', whereIn: jobStatuses.map((s) => s.name).toList())
       .snapshots()
-      .map((s) => _orderList(s).where((o) => o.riderId == null).toList()));
+      .map((s) => _orderList(s).where((o) => o.riderId == null && !o.isPickup).toList()));
 
   @override
   Stream<List<FoodOrder>> watchRiderOrders(String riderId) =>
@@ -361,6 +404,165 @@ class FirebaseRepository extends AppRepository {
           'updatedAt': now,
         }));
   }
+
+  @override
+  Future<void> completeHandover(String orderId, {required String handover, String? photo}) {
+    final now = nowMs();
+    return _guard(() => _orders.doc(orderId).update({
+          'status': OrderStatus.delivered.name,
+          'statusTimes.${OrderStatus.delivered.name}': now,
+          'updatedAt': now,
+          'riderProgress': 1,
+          'handover': handover,
+          'proofPhoto': ?photo,
+        }));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Delivery chat: orders/{id}/messages
+  // ---------------------------------------------------------------------------
+  @override
+  Stream<List<ChatMessage>> watchMessages(String orderId) => _whileSignedIn(() => _orders
+      .doc(orderId)
+      .collection('messages')
+      .orderBy('at')
+      .snapshots()
+      .map((s) => s.docs.map((d) => ChatMessage.fromMap(d.id, d.data())).toList()));
+
+  @override
+  Future<void> sendMessage(String orderId, ChatMessage message) => _guard(() => _orders
+      .doc(orderId)
+      .collection('messages')
+      .add({...message.toMap(), 'at': nowMs()}));
+
+  // ---------------------------------------------------------------------------
+  // Rider demand map
+  // ---------------------------------------------------------------------------
+  @override
+  Stream<List<FoodOrder>> watchRecentOrders() {
+    final since = nowMs() - const Duration(hours: 3).inMilliseconds;
+    return _whileSignedIn(() => _orders
+        .where('createdAt', isGreaterThan: since)
+        .snapshots()
+        .map((s) => _orderList(s).where((o) => !o.isPickup).toList()));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Group orders: groups/{code}
+  // ---------------------------------------------------------------------------
+  @override
+  Future<GroupCart> createGroup(AppUser host, Restaurant restaurant) => _guard(() async {
+        var code = newGroupCode();
+        for (var i = 0; i < 5 && (await _groups.doc(code).get()).exists; i++) {
+          code = newGroupCode();
+        }
+        final group = GroupCart(
+          code: code,
+          hostId: host.id,
+          hostName: host.firstName,
+          restaurantId: restaurant.id,
+          restaurantName: restaurant.name,
+          restaurantEmoji: restaurant.emoji,
+          members: {host.id: host.firstName},
+          createdAtMs: nowMs(),
+        );
+        await _groups.doc(code).set(group.toMap());
+        return group;
+      });
+
+  @override
+  Stream<GroupCart?> watchGroup(String code) => _whileSignedIn(() => _groups.doc(code.toUpperCase()).snapshots().map((d) {
+        final data = d.data();
+        return data == null ? null : GroupCart.fromMap(d.id, data);
+      }));
+
+  Future<GroupCart> _readGroup(String code, [Transaction? tx]) async {
+    final ref = _groups.doc(code.toUpperCase());
+    final snap = tx == null ? await ref.get() : await tx.get(ref);
+    final data = snap.data();
+    if (data == null) throw const AppException('No group order with that code. Check the code and try again.');
+    return GroupCart.fromMap(snap.id, data);
+  }
+
+  @override
+  Future<void> joinGroup(String code, AppUser user) => _guard(() async {
+        final g = await _readGroup(code);
+        if (!g.isOpen && !g.members.containsKey(user.id)) {
+          throw const AppException('This group order has already been placed.');
+        }
+        await _groups.doc(g.code).update({'members.${user.id}': user.firstName});
+      });
+
+  @override
+  Future<void> setGroupItem(String code, AppUser user, FoodItem food, int qty) => _guard(() async {
+        await _db.runTransaction((tx) async {
+          final g = await _readGroup(code, tx);
+          if (!g.isOpen) throw const AppException('This group order has already been placed.');
+          final next = g.withItem(user, food, qty);
+          tx.update(_groups.doc(g.code), {
+            'items': next.items.map((i) => i.toMap()).toList(),
+            'members.${user.id}': user.firstName,
+          });
+        });
+      });
+
+  @override
+  Future<void> setGroupDetails(String code, {String? hostUpi, GroupStatus? status}) =>
+      _guard(() => _groups.doc(code.toUpperCase()).update({
+            'hostUpi': ?hostUpi,
+            'status': ?status?.name,
+          }));
+
+  @override
+  Future<void> markGroupPaid(String code, String uid, bool paid) =>
+      _guard(() => _groups.doc(code.toUpperCase()).update({'paid.$uid': paid}));
+
+  @override
+  Future<String> placeGroupOrder(String code, FoodOrder order) => _guard(() async {
+        final g = await _readGroup(code);
+        if (!g.isOpen) throw const AppException('This group order has already been placed.');
+        final r = await _restaurants.doc(order.restaurantId).get();
+        final ownerId = r.data()?['ownerId'];
+        final batch = _db.batch();
+        batch.set(_orders.doc(order.id), order.toMap()..['restaurantOwnerId'] = ownerId is String ? ownerId : null);
+        batch.update(_groups.doc(g.code), {
+          'status': GroupStatus.ordered.name,
+          'orderId': order.id,
+          'paid.${g.hostId}': true,
+        });
+        await batch.commit();
+        return order.id;
+      });
+
+  // ---------------------------------------------------------------------------
+  // Surplus food deals: deals/{id}
+  // ---------------------------------------------------------------------------
+  @override
+  Stream<List<SurplusDeal>> watchDeals() =>
+      _deals.snapshots().map((s) => s.docs.map((d) => SurplusDeal.fromMap(d.id, d.data())).toList());
+
+  @override
+  Future<void> saveDeal(SurplusDeal deal) => _guard(() => _deals.doc(deal.id).set(deal.toMap()));
+
+  @override
+  Future<void> deleteDeal(String dealId) => _guard(() => _deals.doc(dealId).delete());
+
+  @override
+  Future<String> reserveDeal(String dealId, FoodOrder order) => _guard(() async {
+        final r = await _restaurants.doc(order.restaurantId).get();
+        final ownerId = r.data()?['ownerId'];
+        await _db.runTransaction((tx) async {
+          final ref = _deals.doc(dealId);
+          final snap = await tx.get(ref);
+          final data = snap.data();
+          if (data == null) throw const AppException('This deal is no longer available.');
+          final deal = SurplusDeal.fromMap(snap.id, data);
+          if (!deal.isLive) throw const AppException('Sorry, this deal just sold out or closed.');
+          tx.update(ref, {'qtyLeft': deal.qtyLeft - 1});
+          tx.set(_orders.doc(order.id), order.toMap()..['restaurantOwnerId'] = ownerId is String ? ownerId : null);
+        });
+        return order.id;
+      });
 
   @override
   Future<void> rateOrder(String orderId, int rating) =>

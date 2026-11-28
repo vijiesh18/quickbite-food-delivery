@@ -8,6 +8,17 @@ One Flutter app with three roles:
 | **Restaurant partner** | Create or claim a restaurant (pickup point from GPS or the typed address, re-pin it any time from the dashboard), open/close it, live order queue with new-order alerts, accept / reject / prepare / mark ready, menu editor (add, edit, delete, out-of-stock toggle), daily stats |
 | **Delivery partner** | Online/offline toggle, live job board, accept a job, real route map, **shares live GPS with the customer** during the delivery (keeps going while Google Maps is open), **Navigate** (opens Google Maps directions to the restaurant, then the customer's exact pin), confirm pickup, live trip progress, mark delivered, cash-to-collect reminders, earnings history |
 
+### What makes it different (v2.0)
+
+| Feature | What it does |
+|---|---|
+| **QuickBite AI** ✨ | Type or *say* what you feel like ("spicy veg dinner under ₹300 for 2"), in English, Malayalam or Hindi. Claude picks dishes from restaurants that deliver to you, and one tap fills the cart. Works offline with an on-device matcher when the AI server isn't set up. |
+| **Group order & split bill** 👥 | Start a group cart, share the code or a WhatsApp link, and friends add their own dishes live. The host places one order; each person sees their exact share (their dishes plus an equal part of fees and their part of tax) and pays it back by UPI in one tap. |
+| **Save food** 🌱 | Restaurants post end-of-day surplus as discounted bags (up to 70% off) with a pickup window. Customers reserve, collect with a pickup code, and see the meals and CO₂ they've saved. |
+| **Safe handover** 🔐 | Every delivery has a 4-digit code the customer gives the rider. If nobody answers, the rider leaves the order and takes a photo that the customer sees. |
+| **Delivery chat** 💬 | Customer and rider chat with one-tap quick replies ("Leave it at the door", "I've arrived"). |
+| **Demand heatmap** 🔥 | Riders see where orders are coming from right now, so they wait near the next job. |
+
 The layout follows the [flutter-food-delivery-app-ui](https://github.com/Tarikul711/flutter-food-delivery-app-ui) mock (home, food details, cart, login). The code is new and null-safe, and none of that repo's code or images are reused. The repo has no license.
 
 ## Run it (no setup needed)
@@ -31,6 +42,20 @@ One app, two modes:
 | **Live** | Sign up or sign in with email | Real accounts on Firebase. Orders sync in real time between the customer, restaurant and rider phones, and the customer follows the rider's **real GPS position**. Restaurants only deliver within 12 km by road. |
 
 Switch any time: **Exit demo** on the sign-in screen, or **Account → Data source**.
+
+### Turning on Claude for QuickBite AI
+
+The app never contains the Claude API key. A small Cloudflare Worker (`server/assistant-worker`) holds it and calls Claude (`claude-opus-5-5`, structured output, 20 requests/minute per user):
+
+```powershell
+cd server/assistant-worker
+npm install
+npx wrangler login                          # opens Cloudflare in the browser
+npx wrangler secret put ANTHROPIC_API_KEY   # paste your key when asked (hidden)
+npx wrangler deploy                         # prints https://quickbite-assistant.<you>.workers.dev
+```
+
+Then build the app with `--dart-define=ASSISTANT_URL=https://quickbite-assistant.<you>.workers.dev` (or set the default in `lib/core/config.dart`). Without it, the assistant runs on the phone.
 
 ### Testing live rider GPS (two phones, or a phone and a laptop)
 
@@ -112,9 +137,14 @@ The emulators use the same `firestore.rules`, and their data is thrown away when
 users/{uid}          name, email, phone, role, restaurantId, favorites[], addresses[]
 restaurants/{id}     name, cuisines, rating, deliveryMinutes, deliveryFee, ownerId (null = unclaimed) …
 foods/{id}           restaurantId, name, price, category, isVeg, isAvailable, isPopular …
-orders/{id}          customerId, restaurantId, restaurantOwnerId, riderId, lines[], bill, address,
+orders/{id}          customerId, memberIds[], restaurantId, restaurantOwnerId, riderId, lines[], bill, address,
                      payment, status, statusTimes{}, distanceKm, prepMinutes, travelMinutes,
-                     riderProgress (0–1), riderLat, riderLng, riderHeading, riderLocAt, rating
+                     riderProgress (0–1), riderLat, riderLng, riderHeading, riderLocAt, rating,
+                     fulfilment (delivery|pickup), handoverCode, handover, proofPhoto,
+                     groupId, splits[], dealId, pickupUntil
+orders/{id}/messages customer <-> rider chat (fromId, fromRole, text, at)
+groups/{code}        shared group cart: hostId, members{}, items[], paid{}, hostUpi, status, orderId
+deals/{id}           surplus deals: restaurantId, title, price, originalPrice, qtyLeft, pickupFrom/Until
 ```
 
 Order lifecycle: `placed → accepted → preparing → ready → pickedUp → delivered` (or `cancelled`).
@@ -146,6 +176,8 @@ These parts are simulated or stubbed. Each is isolated, so it can be swapped in 
 - **Payments.** UPI and card payments are simulated in `cart_page.dart` (`_PaymentSheet`). Integrate Razorpay or Stripe, and confirm payment on a server (e.g. a Cloud Function) before marking orders paid.
 - **Rider GPS.** Live mode publishes the rider phone's position to the order (`RiderTracker`: every few seconds while moving, a heartbeat every 20 s), which is roughly 15–20 Firestore writes a minute per active rider. At scale, consider a cheaper channel (Realtime Database) and Android/iOS background-location store review requirements. Demo mode simulates the ride, because one phone can't play customer and rider at once.
 - **Map, address and route services.** They're set in `lib/core/config.dart`: OpenStreetMap tiles, Nominatim address lookup and the public OSRM router. All three are free, need no API key, and suit demos and light use, but their usage policies forbid heavy traffic. Before launch, move to a paid provider (Google Maps Platform, Mapbox or MapTiler) by changing those URLs.
+- **AI server.** The Worker trusts any caller from an allowed origin, limited to 20 requests a minute per IP. For a public launch, also verify the caller (Firebase App Check or ID tokens) and set a monthly spend limit in the Claude Console.
+- **Handover codes and splits on the server.** Codes are checked in the app and group shares are computed on the host's phone; a Cloud Function should verify both before you rely on them for payouts.
 - **Push notifications.** Add `firebase_messaging` and a Cloud Function that runs on order status changes.
 - **Pricing on the server.** Totals are calculated on the client. Recalculate them in a Cloud Function before you trust them.
 - **Stricter rules.** Any rider can read all orders, anyone can sign up as a restaurant partner or rider (no approval step), and restaurant owners can edit any field of their orders. Riders can only take an unassigned job and then update its pickup/drop-off status, progress and their own location. Customers can only cancel an unconfirmed order or rate it. Tighten the rest with Cloud Functions-owned status transitions and an admin approval flow.

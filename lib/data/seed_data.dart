@@ -298,3 +298,41 @@ List<FoodItem> seedFoods() => [
       _f('r_dosa', 5, 'Rava Kesari', 'Warm semolina pudding with ghee, cashews and saffron.', 79, 'dessert', '🍮', rating: 4.4, count: 640, cal: 330),
       _f('r_dosa', 6, 'Filter Coffee', 'Strong decoction coffee with frothy hot milk, served the traditional way.', 49, 'drinks', '☕', rating: 4.8, count: 2890, cal: 90),
     ];
+
+/// Sample end-of-day surplus deals. Their pickup window is always "from now
+/// for the next few hours", so the demo has live deals at any time of day.
+List<SurplusDeal> seedDeals() {
+  final now = DateTime.now().millisecondsSinceEpoch;
+  const hour = 3600000;
+  final restaurants = {for (final r in seedRestaurants()) r.id: r};
+  SurplusDeal deal(String id, String rid, String title, String desc, double was, double price, int qty, int hours,
+      {bool veg = true}) {
+    final r = restaurants[rid]!;
+    return SurplusDeal(
+      id: id,
+      restaurantId: rid,
+      restaurantName: r.name,
+      restaurantEmoji: r.emoji,
+      color: r.color,
+      title: title,
+      description: desc,
+      originalPrice: was,
+      price: price,
+      qtyLeft: qty,
+      pickupFromMs: now,
+      pickupUntilMs: now + hours * hour,
+      isVeg: veg,
+      latitude: r.latitude,
+      longitude: r.longitude,
+      address: r.address,
+      createdAtMs: now,
+    );
+  }
+
+  return [
+    deal('d_sugar', 'r_sugar', 'Bakery surprise bag', "Today's pastries, brownies and a slice of cheesecake.", 450, 149, 5, 3),
+    deal('d_spice', 'r_spice', 'Biryani rescue box', 'A full portion of the day\'s biryani with raita. Chicken or veg, chef\'s pick.', 320, 119, 4, 2, veg: false),
+    deal('d_green', 'r_green', 'Salad & juice combo', 'Fresh bowls and cold-pressed juice made today.', 420, 159, 3, 4),
+    deal('d_dosa', 'r_dosa', 'Tiffin leftovers', 'Idli, vada and chutneys from the evening batch.', 220, 69, 6, 3),
+  ];
+}

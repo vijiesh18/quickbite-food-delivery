@@ -1,16 +1,36 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/routes.dart';
 import '../../state/cart.dart';
 import '../../state/customer_nav.dart';
+import 'group_order_page.dart';
 import '../shared/profile_page.dart';
 import 'cart_page.dart';
 import 'home_page.dart';
 import 'orders_page.dart';
 import 'search_page.dart';
 
-class CustomerShell extends StatelessWidget {
+class CustomerShell extends StatefulWidget {
   const CustomerShell({super.key});
+
+  @override
+  State<CustomerShell> createState() => _CustomerShellState();
+}
+
+class _CustomerShellState extends State<CustomerShell> {
+  @override
+  void initState() {
+    super.initState();
+    // Opened from a group invite link: join that group straight away.
+    final code = pendingGroupCode;
+    if (code != null) {
+      pendingGroupCode = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) Navigator.of(context).push(slideRoute(GroupOrderPage(code: code)));
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

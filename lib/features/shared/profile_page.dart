@@ -195,7 +195,7 @@ class _ProfilePageState extends State<ProfilePage> {
               onTap: () => showAboutDialog(
                 context: context,
                 applicationName: AppConfig.appName,
-                applicationVersion: '1.2.0',
+                applicationVersion: '2.0.0',
                 applicationLegalese: 'Customer, restaurant and delivery partner app in one.',
               ),
             ),

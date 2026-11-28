@@ -36,4 +36,9 @@ class AppConfig {
   static const mapTilesUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   static const mapTilesSubdomains = <String>[];
   static const mapAttribution = '© OpenStreetMap contributors';
+
+  /// QuickBite AI: the Cloudflare Worker in `server/assistant-worker` that
+  /// asks Claude for dish suggestions. Leave empty to use only the on-device
+  /// matcher. Override at build time with --dart-define=ASSISTANT_URL=...
+  static const assistantUrl = String.fromEnvironment('ASSISTANT_URL');
 }

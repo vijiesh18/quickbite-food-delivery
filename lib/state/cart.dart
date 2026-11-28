@@ -155,6 +155,8 @@ class CartController extends ChangeNotifier {
       status: OrderStatus.placed,
       createdAtMs: nowMs(),
       statusTimes: {OrderStatus.placed.name: nowMs()},
+      handoverCode: newHandoverCode(),
+      memberIds: [customer.id],
       note: note.trim(),
       prepMinutes: prep,
       travelMinutes: km == null ? math.max(8, r.deliveryMinutes - prep) : DeliveryModel.travelMinutes(km),

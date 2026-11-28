@@ -28,6 +28,9 @@ class DemoRepository extends AppRepository {
   final List<Restaurant> _restaurants = [];
   final List<FoodItem> _foods = [];
   final List<FoodOrder> _orders = [];
+  final Map<String, List<ChatMessage>> _messages = {};
+  final Map<String, GroupCart> _groups = {};
+  final List<SurplusDeal> _deals = [];
   String? _sessionUid;
   Timer? _simTimer;
 
@@ -100,10 +103,53 @@ class DemoRepository extends AppRepository {
           final map = Map<String, dynamic>.from(e);
           return FoodOrder.fromMap(map['id'] as String, map);
         }));
+      _messages
+        ..clear()
+        ..addAll(((m['messages'] as Map?) ?? {}).map((k, v) => MapEntry(
+              k as String,
+              (v as List).cast<Map>().map((e) {
+                final map = Map<String, dynamic>.from(e);
+                return ChatMessage.fromMap(map['id'] as String, map);
+              }).toList(),
+            )));
+      _groups
+        ..clear()
+        ..addAll(((m['groups'] as Map?) ?? {}).map((k, v) => MapEntry(
+              k as String,
+              GroupCart.fromMap(k, Map<String, dynamic>.from(v as Map)),
+            )));
+      _deals
+        ..clear()
+        ..addAll(((m['deals'] as List?) ?? seedDeals().map((d) => {'id': d.id, ...d.toMap()}).toList())
+            .cast<Map>()
+            .map((e) {
+          final map = Map<String, dynamic>.from(e);
+          return SurplusDeal.fromMap(map['id'] as String, map);
+        }));
       _addMissingPins();
+      _refreshSampleDeals();
     } catch (_) {
       _seed();
     }
+  }
+
+  /// Sample surplus deals always have a pickup window open "this evening".
+  void _refreshSampleDeals() {
+    final seeds = {for (final d in seedDeals()) d.id: d};
+    final now = nowMs();
+    var changed = false;
+    for (var i = 0; i < _deals.length; i++) {
+      final seed = seeds[_deals[i].id];
+      if (seed != null && (_deals[i].pickupUntilMs < now + 30 * 60000 || _deals[i].qtyLeft == 0)) {
+        _deals[i] = _deals[i].copyWith(
+          qtyLeft: seed.qtyLeft,
+          pickupFromMs: seed.pickupFromMs,
+          pickupUntilMs: seed.pickupUntilMs,
+        );
+        changed = true;
+      }
+    }
+    if (changed) _save();
   }
 
   /// Demo data saved by older versions has no map pins: copy them from the seed.
@@ -153,6 +199,11 @@ class DemoRepository extends AppRepository {
       ..clear()
       ..addAll(seedFoods());
     _orders.clear();
+    _messages.clear();
+    _groups.clear();
+    _deals
+      ..clear()
+      ..addAll(seedDeals());
     _save();
   }
 
@@ -164,6 +215,9 @@ class DemoRepository extends AppRepository {
         'restaurants': _restaurants.map((r) => {'id': r.id, ...r.toMap()}).toList(),
         'foods': _foods.map((f) => {'id': f.id, ...f.toMap()}).toList(),
         'orders': _orders.map((o) => {'id': o.id, ...o.toMap()}).toList(),
+        'messages': _messages.map((k, v) => MapEntry(k, v.map((m) => {'id': m.id, ...m.toMap()}).toList())),
+        'groups': _groups.map((k, v) => MapEntry(k, v.toMap())),
+        'deals': _deals.map((d) => {'id': d.id, ...d.toMap()}).toList(),
       }),
     );
   }
@@ -461,16 +515,16 @@ class DemoRepository extends AppRepository {
       _watch(() => _orders.where((o) => o.id == id).firstOrNull);
 
   @override
-  Stream<List<FoodOrder>> watchCustomerOrders(String customerId) =>
-      _watch(() => newestFirst(_orders.where((o) => o.customerId == customerId)));
+  Stream<List<FoodOrder>> watchCustomerOrders(String customerId) => _watch(
+      () => newestFirst(_orders.where((o) => o.customerId == customerId || o.memberIds.contains(customerId))));
 
   @override
   Stream<List<FoodOrder>> watchRestaurantOrders(AppUser owner) =>
       _watch(() => newestFirst(_orders.where((o) => o.restaurantId == owner.restaurantId)));
 
   @override
-  Stream<List<FoodOrder>> watchAvailableJobs() => _watch(
-      () => newestFirst(_orders.where((o) => o.riderId == null && jobStatuses.contains(o.status))));
+  Stream<List<FoodOrder>> watchAvailableJobs() => _watch(() =>
+      newestFirst(_orders.where((o) => o.riderId == null && !o.isPickup && jobStatuses.contains(o.status))));
 
   @override
   Stream<List<FoodOrder>> watchRiderOrders(String riderId) =>
@@ -523,6 +577,214 @@ class DemoRepository extends AppRepository {
     _emit();
   }
 
+  @override
+  Future<void> completeHandover(String orderId, {required String handover, String? photo}) async {
+    final i = _orderIndex(orderId);
+    _orders[i] = _orders[i]
+        .copyWith(riderProgress: 1, handover: handover, proofPhoto: photo)
+        .advancedTo(OrderStatus.delivered);
+    _emit();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Delivery chat
+  // ---------------------------------------------------------------------------
+  @override
+  Stream<List<ChatMessage>> watchMessages(String orderId) =>
+      _watch(() => List.of(_messages[orderId] ?? const <ChatMessage>[]));
+
+  @override
+  Future<void> sendMessage(String orderId, ChatMessage message) async {
+    final msg = ChatMessage(
+      id: 'm_${nowMs()}_${(_messages[orderId] ?? const []).length}',
+      fromId: message.fromId,
+      fromRole: message.fromRole,
+      text: message.text,
+      atMs: nowMs(),
+    );
+    _messages.putIfAbsent(orderId, () => []).add(msg);
+    _emit();
+    // The built-in rider answers the customer in demo mode.
+    final o = _orders.where((o) => o.id == orderId).firstOrNull;
+    if (o != null && o.riderId == kSimRiderId && message.fromRole == UserRole.customer) {
+      Timer(const Duration(seconds: 2), () => _simRiderSays(orderId, _simReplyTo(message.text)));
+    }
+  }
+
+  void _simRiderSays(String orderId, String text) {
+    if (_changes.isClosed) return;
+    _messages.putIfAbsent(orderId, () => []).add(ChatMessage(
+          id: 'm_${nowMs()}_sim',
+          fromId: kSimRiderId,
+          fromRole: UserRole.rider,
+          text: text,
+          atMs: nowMs(),
+        ));
+    _emit();
+  }
+
+  static String _simReplyTo(String text) {
+    final t = text.toLowerCase();
+    if (t.contains('call')) return "Sure, I'll call you when I reach 👍";
+    if (t.contains('door') || t.contains('leave')) return "Okay, I'll leave it at the door and send a photo 📸";
+    if (t.contains('bell')) return 'Noted, will ring the bell 🔔';
+    if (t.contains('coming')) return "Great, I'll wait at the gate 🙂";
+    return 'Got it 👍';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rider demand map
+  // ---------------------------------------------------------------------------
+  @override
+  Stream<List<FoodOrder>> watchRecentOrders() {
+    return _watch(() {
+      final since = nowMs() - const Duration(hours: 3).inMilliseconds;
+      return _orders.where((o) => o.createdAtMs >= since && !o.isPickup).toList();
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Group orders (demo friends join and add dishes by themselves)
+  // ---------------------------------------------------------------------------
+  @override
+  Future<GroupCart> createGroup(AppUser host, Restaurant restaurant) async {
+    await _latency(300);
+    var code = newGroupCode();
+    while (_groups.containsKey(code)) {
+      code = newGroupCode();
+    }
+    final group = GroupCart(
+      code: code,
+      hostId: host.id,
+      hostName: host.firstName,
+      restaurantId: restaurant.id,
+      restaurantName: restaurant.name,
+      restaurantEmoji: restaurant.emoji,
+      members: {host.id: host.firstName},
+      createdAtMs: nowMs(),
+    );
+    _groups[code] = group;
+    _emit();
+    _simFriends(code, restaurant.id);
+    return group;
+  }
+
+  /// Two demo friends join a few seconds apart and pick a dish or two.
+  void _simFriends(String code, String restaurantId) {
+    final menu = _foods.where((f) => f.restaurantId == restaurantId && f.isAvailable).toList()
+      ..sort((a, b) => b.rating.compareTo(a.rating));
+    if (menu.isEmpty) return;
+    const friends = [('u_bot_arjun', 'Arjun'), ('u_bot_meera', 'Meera')];
+    for (var n = 0; n < friends.length; n++) {
+      final (id, name) = friends[n];
+      final friend = AppUser(id: id, name: name, email: '$id@demo.app');
+      Timer(Duration(seconds: 4 + n * 4), () {
+        final g = _groups[code];
+        if (g == null || !g.isOpen || _changes.isClosed) return;
+        var next = g.copyWith(members: {...g.members, id: name});
+        next = next.withItem(friend, menu[(n * 2) % menu.length], 1);
+        if (n == 1 && menu.length > 3) next = next.withItem(friend, menu[3], 2);
+        _groups[code] = next;
+        _emit();
+      });
+    }
+  }
+
+  GroupCart _group(String code) {
+    final g = _groups[code.toUpperCase()];
+    if (g == null) throw const AppException('No group order with that code. Check the code and try again.');
+    return g;
+  }
+
+  @override
+  Stream<GroupCart?> watchGroup(String code) => _watch(() => _groups[code.toUpperCase()]);
+
+  @override
+  Future<void> joinGroup(String code, AppUser user) async {
+    await _latency(250);
+    final g = _group(code);
+    if (!g.isOpen && !g.members.containsKey(user.id)) {
+      throw const AppException('This group order has already been placed.');
+    }
+    _groups[g.code] = g.copyWith(members: {...g.members, user.id: user.firstName});
+    _emit();
+  }
+
+  @override
+  Future<void> setGroupItem(String code, AppUser user, FoodItem food, int qty) async {
+    final g = _group(code);
+    if (!g.isOpen) throw const AppException('This group order has already been placed.');
+    _groups[g.code] = g.withItem(user, food, qty);
+    _emit();
+  }
+
+  @override
+  Future<void> setGroupDetails(String code, {String? hostUpi, GroupStatus? status}) async {
+    final g = _group(code);
+    _groups[g.code] = g.copyWith(hostUpi: hostUpi, status: status);
+    _emit();
+  }
+
+  @override
+  Future<void> markGroupPaid(String code, String uid, bool paid) async {
+    final g = _group(code);
+    _groups[g.code] = g.copyWith(paid: {...g.paid, uid: paid});
+    _emit();
+  }
+
+  @override
+  Future<String> placeGroupOrder(String code, FoodOrder order) async {
+    final g = _group(code);
+    if (!g.isOpen) throw const AppException('This group order has already been placed.');
+    final id = await placeOrder(order);
+    _groups[g.code] = g.copyWith(status: GroupStatus.ordered, orderId: id, paid: {...g.paid, g.hostId: true});
+    _emit();
+    return id;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Surplus food deals
+  // ---------------------------------------------------------------------------
+  @override
+  Stream<List<SurplusDeal>> watchDeals() => _watch(() {
+        // Deals sit at their restaurant's (possibly moved) pickup point.
+        final pins = {for (final r in _restaurants) r.id: r};
+        return [
+          for (final d in _deals)
+            if (pins[d.restaurantId] case final r?)
+              d.copyWith(latitude: r.latitude, longitude: r.longitude, address: r.address)
+            else
+              d,
+        ];
+      });
+
+  @override
+  Future<void> saveDeal(SurplusDeal deal) async {
+    final i = _deals.indexWhere((d) => d.id == deal.id);
+    if (i < 0) {
+      _deals.add(deal);
+    } else {
+      _deals[i] = deal;
+    }
+    _emit();
+  }
+
+  @override
+  Future<void> deleteDeal(String dealId) async {
+    _deals.removeWhere((d) => d.id == dealId);
+    _emit();
+  }
+
+  @override
+  Future<String> reserveDeal(String dealId, FoodOrder order) async {
+    final i = _deals.indexWhere((d) => d.id == dealId);
+    if (i < 0) throw const AppException('This deal is no longer available.');
+    final d = _deals[i];
+    if (!d.isLive) throw const AppException('Sorry, this deal just sold out or closed.');
+    _deals[i] = d.copyWith(qtyLeft: d.qtyLeft - 1);
+    return placeOrder(order);
+  }
+
   // ---------------------------------------------------------------------------
   // Demo knobs & auto-simulation
   // ---------------------------------------------------------------------------
@@ -573,17 +835,24 @@ class DemoRepository extends AppRepository {
           if (since > 4000) next = o.advancedTo(OrderStatus.preparing, atMs: now);
         case OrderStatus.preparing:
           if (since > 9000) next = o.advancedTo(OrderStatus.ready, atMs: now);
+        case OrderStatus.ready when o.isPickup:
+          // The customer "collects" it a little later.
+          if (since > 20000) {
+            next = o.copyWith(handover: 'code').advancedTo(OrderStatus.delivered, atMs: now);
+          }
         case OrderStatus.ready:
           if (o.riderId == null && since > 2000) {
             next = o.copyWith(riderId: kSimRiderId, riderName: kSimRiderName, riderPhone: kSimRiderPhone);
           } else if (o.riderId == kSimRiderId && since > 5000) {
             next = o.advancedTo(OrderStatus.pickedUp, atMs: now).copyWith(riderProgress: 0);
+            final id = o.id;
+            Timer(const Duration(seconds: 1), () => _simRiderSays(id, 'Picked up your order, on my way! 🛵'));
           }
         case OrderStatus.pickedUp:
           if (simRider) {
             final p = math.min(1.0, o.riderProgress + simulatedTripStep(o));
             next = p >= 1
-                ? o.copyWith(riderProgress: 1).advancedTo(OrderStatus.delivered, atMs: now)
+                ? o.copyWith(riderProgress: 1, handover: 'otp').advancedTo(OrderStatus.delivered, atMs: now)
                 : o.copyWith(riderProgress: p);
           }
         case OrderStatus.delivered:

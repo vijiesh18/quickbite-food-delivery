@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../core/geo.dart';
 
+export 'social_models.dart';
+
 // ---------------------------------------------------------------------------
 // Small, defensive parsers so documents written by older app versions (or by
 // hand in the Firebase console) never crash the app.
@@ -615,6 +617,26 @@ class OrderLine {
       );
 }
 
+/// Delivered by a rider, or collected by the customer (surplus deals).
+enum Fulfilment {
+  delivery,
+  pickup;
+
+  static Fulfilment parse(Object? v) => v == 'pickup' ? Fulfilment.pickup : Fulfilment.delivery;
+}
+
+/// One person's share of a group order.
+class OrderSplit {
+  const OrderSplit({required this.uid, required this.name, required this.amount});
+  final String uid;
+  final String name;
+  final double amount;
+
+  Map<String, dynamic> toMap() => {'uid': uid, 'name': name, 'amount': amount};
+  factory OrderSplit.fromMap(Map<String, dynamic> m) =>
+      OrderSplit(uid: _s(m['uid']), name: _s(m['name'], 'Friend'), amount: _d(m['amount']));
+}
+
 class FoodOrder {
   const FoodOrder({
     required this.id,
@@ -655,6 +677,15 @@ class FoodOrder {
     this.riderLng,
     this.riderHeading,
     this.riderLocAtMs,
+    this.fulfilment = Fulfilment.delivery,
+    this.handoverCode = '',
+    this.handover,
+    this.proofPhoto,
+    this.groupId,
+    this.splits = const [],
+    this.memberIds = const [],
+    this.dealId,
+    this.pickupUntilMs,
   });
 
   final String id;
@@ -701,6 +732,62 @@ class FoodOrder {
   final double? riderLng;
   final double? riderHeading;
   final int? riderLocAtMs;
+
+  /// Delivery (rider) or collection at the restaurant (surplus deals).
+  final Fulfilment fulfilment;
+
+  /// 4-digit code the customer gives the rider (or the restaurant, for a
+  /// pickup) to confirm they received the order.
+  final String handoverCode;
+
+  /// How the handover was confirmed: 'otp', 'photo' or 'code'.
+  final String? handover;
+
+  /// Small JPEG (base64) the rider took as proof, when the customer was away.
+  final String? proofPhoto;
+
+  /// Set when this order came from a group cart.
+  final String? groupId;
+  final List<OrderSplit> splits;
+
+  /// Everyone who can see this order (the host and group members).
+  final List<String> memberIds;
+
+  /// Surplus deal reserved by this pickup order.
+  final String? dealId;
+  final int? pickupUntilMs;
+
+  bool get isPickup => fulfilment == Fulfilment.pickup;
+  bool get isGroup => groupId != null && splits.isNotEmpty;
+
+  /// Steps for this kind of order (a pickup has no "On the way").
+  List<OrderStatus> get timeline =>
+      isPickup ? OrderStatus.timeline.where((s) => s != OrderStatus.pickedUp).toList() : OrderStatus.timeline;
+
+  String labelOf(OrderStatus s) => isPickup
+      ? switch (s) {
+          OrderStatus.ready => 'Ready to collect',
+          OrderStatus.delivered => 'Collected',
+          _ => s.label,
+        }
+      : s.label;
+
+  String get headline => isPickup
+      ? switch (status) {
+          OrderStatus.ready => 'Ready! Collect it before it closes',
+          OrderStatus.delivered => 'Collected. Thanks for saving food! 🌱',
+          _ => status.headline,
+        }
+      : status.headline;
+
+  String get detail => isPickup
+      ? switch (status) {
+          OrderStatus.placed => 'The restaurant will confirm your reservation shortly.',
+          OrderStatus.ready => 'Show your pickup code at the counter.',
+          OrderStatus.delivered => 'This meal was saved from going to waste.',
+          _ => status.detail,
+        }
+      : status.detail;
 
   GeoPoint? get restaurantPin =>
       restaurantLat != null && restaurantLng != null ? (lat: restaurantLat!, lng: restaurantLng!) : null;
@@ -755,6 +842,8 @@ class FoodOrder {
     double? riderLng,
     double? riderHeading,
     int? riderLocAtMs,
+    String? handover,
+    String? proofPhoto,
   }) =>
       FoodOrder(
         id: id,
@@ -795,6 +884,15 @@ class FoodOrder {
         riderLng: riderLng ?? this.riderLng,
         riderHeading: riderHeading ?? this.riderHeading,
         riderLocAtMs: riderLocAtMs ?? this.riderLocAtMs,
+        fulfilment: fulfilment,
+        handoverCode: handoverCode,
+        handover: handover ?? this.handover,
+        proofPhoto: proofPhoto ?? this.proofPhoto,
+        groupId: groupId,
+        splits: splits,
+        memberIds: memberIds,
+        dealId: dealId,
+        pickupUntilMs: pickupUntilMs,
       );
 
   /// Returns a copy moved to [next], stamping the time of the change.
@@ -843,6 +941,15 @@ class FoodOrder {
         'riderLng': riderLng,
         'riderHeading': riderHeading,
         'riderLocAt': riderLocAtMs,
+        'fulfilment': fulfilment.name,
+        'handoverCode': handoverCode,
+        'handover': handover,
+        'proofPhoto': proofPhoto,
+        'groupId': groupId,
+        'splits': splits.map((x) => x.toMap()).toList(),
+        'memberIds': memberIds.isEmpty ? [customerId] : memberIds,
+        'dealId': dealId,
+        'pickupUntil': pickupUntilMs,
       };
 
   factory FoodOrder.fromMap(String id, Map<String, dynamic> m) => FoodOrder(
@@ -884,6 +991,15 @@ class FoodOrder {
         riderLng: _dn(m['riderLng']),
         riderHeading: _dn(m['riderHeading']),
         riderLocAtMs: m['riderLocAt'] is num ? (m['riderLocAt'] as num).toInt() : null,
+        fulfilment: Fulfilment.parse(m['fulfilment']),
+        handoverCode: _s(m['handoverCode']),
+        handover: _sn(m['handover']),
+        proofPhoto: _sn(m['proofPhoto']),
+        groupId: _sn(m['groupId']),
+        splits: _lm(m['splits']).map(OrderSplit.fromMap).toList(),
+        memberIds: _ls(m['memberIds']),
+        dealId: _sn(m['dealId']),
+        pickupUntilMs: m['pickupUntil'] is num ? (m['pickupUntil'] as num).toInt() : null,
       );
 }
 

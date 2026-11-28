@@ -25,6 +25,10 @@ class Catalog extends ChangeNotifier {
       _foodsLoaded = true;
       notifyListeners();
     }, onError: _onError);
+    _dealSub = repo.watchDeals().listen((list) {
+      deals = list;
+      notifyListeners();
+    }, onError: (Object e) => debugPrint('Deals unavailable: $e'));
     session?.addListener(_onSession);
     _onSession();
   }
@@ -34,6 +38,10 @@ class Catalog extends ChangeNotifier {
   final Session? session;
   late final StreamSubscription<List<Restaurant>> _restaurantSub;
   late final StreamSubscription<List<FoodItem>> _foodSub;
+  late final StreamSubscription<List<SurplusDeal>> _dealSub;
+
+  /// All surplus deals (any restaurant, including sold-out ones).
+  List<SurplusDeal> deals = [];
   bool _restaurantsLoaded = false;
   bool _foodsLoaded = false;
   String? error;
@@ -46,6 +54,20 @@ class Catalog extends ChangeNotifier {
   GeoPoint? deliveryPoint;
 
   bool get loading => error == null && (!_restaurantsLoaded || !_foodsLoaded);
+
+  /// Live surplus deals within reach of the delivery address, nearest first.
+  List<({SurplusDeal deal, double km})> get nearbyDeals {
+    final point = deliveryPoint;
+    final out = <({SurplusDeal deal, double km})>[];
+    for (final d in deals) {
+      if (!d.isLive) continue;
+      final pin = d.pin;
+      final km = point == null || pin == null ? 0.0 : DeliveryModel.roadKm(pin, point);
+      if (km <= DeliveryModel.maxDeliveryKm) out.add((deal: d, km: km));
+    }
+    out.sort((a, b) => a.km.compareTo(b.km));
+    return out;
+  }
 
   /// Restaurants that deliver to the selected address.
   List<Restaurant> get inRange => restaurants.where((r) => !r.tooFar).toList();
@@ -139,6 +161,7 @@ class Catalog extends ChangeNotifier {
     session?.removeListener(_onSession);
     _restaurantSub.cancel();
     _foodSub.cancel();
+    _dealSub.cancel();
     super.dispose();
   }
 }

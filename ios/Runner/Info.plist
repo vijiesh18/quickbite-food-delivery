@@ -4,6 +4,14 @@
 <dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>QuickBite uses your location to fill in your delivery address and show it on the map.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>QuickBite AI listens when you tap the mic, so you can say what you'd like to eat.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>QuickBite AI turns what you say into text to find dishes for you.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Delivery partners take a photo of where they left an order when the customer is away.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose a photo as proof of delivery.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

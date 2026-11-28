@@ -63,6 +63,8 @@ service cloud.firestore {
 
       allow read: if signedIn() && (
         resource.data.customerId == request.auth.uid ||
+        // Friends in a group order.
+        request.auth.uid in resource.data.get('memberIds', []) ||
         resource.data.restaurantOwnerId == request.auth.uid ||
         // Riders need to see open jobs and their own deliveries.
         hasRole('rider')
@@ -86,9 +88,56 @@ service cloud.firestore {
         (hasRole('rider') && resource.data.riderId == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys()
                .hasOnly(['status', 'statusTimes', 'updatedAt', 'riderProgress',
-                         'riderLat', 'riderLng', 'riderHeading', 'riderLocAt'])
+                         'riderLat', 'riderLng', 'riderHeading', 'riderLocAt',
+                         'handover', 'proofPhoto'])
           && request.resource.data.status in [resource.data.status, 'pickedUp', 'delivered'])
       );
+
+      // Delivery chat between the customer and their rider.
+      match /messages/{mid} {
+        function parent() {
+          return get(/databases/$(database)/documents/orders/$(oid)).data;
+        }
+        allow read: if signedIn() && (
+          parent().customerId == request.auth.uid ||
+          parent().riderId == request.auth.uid ||
+          request.auth.uid in parent().get('memberIds', [])
+        );
+        allow create: if signedIn()
+          && request.resource.data.fromId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 500
+          && (parent().customerId == request.auth.uid || parent().riderId == request.auth.uid);
+      }
+    }
+
+    // ---- Group orders ------------------------------------------------------------
+    // Anyone signed in with the code can join and add their own dishes while the
+    // cart is open; the host places the order. After that, members can only
+    // record that they paid their share.
+    match /groups/{code} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow update: if signedIn() && (
+        resource.data.hostId == request.auth.uid ||
+        (resource.data.status == 'open'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'items'])) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paid'])
+      );
+    }
+
+    // ---- Surplus food deals --------------------------------------------------------
+    match /deals/{did} {
+      allow read: if true;
+      allow create, update: if canManageRestaurant(request.resource.data.restaurantId);
+      allow delete: if canManageRestaurant(resource.data.restaurantId);
+      // Customers reserve one portion at a time.
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qtyLeft'])
+        && resource.data.qtyLeft > 0
+        && request.resource.data.qtyLeft == resource.data.qtyLeft - 1;
     }
   }
 }

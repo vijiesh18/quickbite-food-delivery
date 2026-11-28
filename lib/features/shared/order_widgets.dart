@@ -54,12 +54,14 @@ class StatusTimeline extends StatelessWidget {
       );
     }
     final current = order.status.index;
-    final steps = OrderStatus.timeline;
+    final steps = order.timeline;
     return Column(
       children: [
         for (var i = 0; i < steps.length; i++)
           _Step(
             status: steps[i],
+            label: order.labelOf(steps[i]),
+            detail: steps[i] == order.status ? order.detail : steps[i].detail,
             done: steps[i].index <= current,
             current: steps[i].index == current,
             last: i == steps.length - 1,
@@ -79,9 +81,13 @@ class _Step extends StatelessWidget {
     required this.last,
     this.time,
     this.subtitle,
+    this.label,
+    this.detail,
   });
 
   final OrderStatus status;
+  final String? label;
+  final String? detail;
   final bool done;
   final bool current;
   final bool last;
@@ -135,7 +141,7 @@ class _Step extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          status.label,
+                          label ?? status.label,
                           style: TextStyle(
                             fontWeight: current ? FontWeight.w700 : FontWeight.w500,
                             color: done ? AppColors.ink : AppColors.muted,
@@ -150,7 +156,7 @@ class _Step extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
                       child: Text(
-                        subtitle ?? status.detail,
+                        subtitle ?? detail ?? status.detail,
                         style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
                       ),
                     ),

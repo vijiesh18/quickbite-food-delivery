@@ -11,6 +11,7 @@ import '../../data/models.dart';
 import '../../data/repository.dart';
 import '../../state/session.dart';
 import '../shared/profile_page.dart';
+import 'restaurant_deals_page.dart';
 import 'restaurant_menu_page.dart';
 import 'restaurant_orders_page.dart';
 
@@ -74,6 +75,7 @@ class _RestaurantShellState extends State<RestaurantShell> {
         children: [
           RestaurantOrdersPage(orders: _orders),
           const RestaurantMenuPage(),
+          const RestaurantDealsPage(),
           const ProfilePage(),
         ],
       ),
@@ -90,6 +92,11 @@ class _RestaurantShellState extends State<RestaurantShell> {
             icon: Icon(Icons.restaurant_menu_outlined),
             selectedIcon: Icon(Icons.restaurant_menu_rounded),
             label: 'Menu',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.eco_outlined),
+            selectedIcon: Icon(Icons.eco_rounded),
+            label: 'Surplus',
           ),
           const NavigationDestination(
             icon: Icon(Icons.person_outline_rounded),
