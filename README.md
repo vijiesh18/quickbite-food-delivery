@@ -4,9 +4,9 @@ One Flutter app with three roles:
 
 | Role | What they can do |
 |---|---|
-| **Customer** | Browse restaurants & dishes, search and filter, favourites, saved addresses, single-restaurant cart, promo codes, bill breakdown, cash / UPI / card checkout, live order tracking with a moving rider, order history, reorder, ratings |
-| **Restaurant partner** | Create or claim a restaurant, open/close it, live order queue with new-order alerts, accept / reject / prepare / mark ready, menu editor (add, edit, delete, out-of-stock toggle), daily stats |
-| **Delivery partner** | Online/offline toggle, live job board, accept a job, confirm pickup, live trip progress, mark delivered, cash-to-collect reminders, earnings history |
+| **Customer** | Browse restaurants & dishes, search and filter, favourites, saved addresses with **"Use my current location" (GPS)**, single-restaurant cart, promo codes, bill breakdown, cash / UPI / card checkout, **live tracking on a real street map** (road route, rider moving along it, distance and time left), order history, reorder, ratings |
+| **Restaurant partner** | Create or claim a restaurant (pickup point from GPS or the typed address), open/close it, live order queue with new-order alerts, accept / reject / prepare / mark ready, menu editor (add, edit, delete, out-of-stock toggle), daily stats |
+| **Delivery partner** | Online/offline toggle, live job board, accept a job, real route map, **Navigate** (opens Google Maps directions to the restaurant, then the customer's exact pin), confirm pickup, live trip progress, mark delivered, cash-to-collect reminders, earnings history |
 
 The layout follows the [flutter-food-delivery-app-ui](https://github.com/Tarikul711/flutter-food-delivery-app-ui) mock (home, food details, cart, login). The code is new and null-safe, and none of that repo's code or images are reused. The repo has no license.
 
@@ -33,6 +33,8 @@ One app, two modes:
 Switch any time: **Exit demo** on the sign-in screen, or **Account → Data source**.
 
 ### Suggested pitch walkthrough (about 3 minutes)
+
+0. **Account → Saved addresses → Add new address → Use my current location.** The GPS fills in the street, area and PIN code, so you only add the flat number.
 
 1. **Try the demo → Customer.** Browse, open a dish, add it to the bag, apply `WELCOME50`, and place a cash order.
 2. **Track my order.** The restaurant confirms, cooks and hands over, and the rider rides across the map in real time. Rate it when it's delivered.
@@ -132,7 +134,8 @@ tool/make_icons.py          regenerates the launcher icons and favicon (python t
 These parts are simulated or stubbed. Each is isolated, so it can be swapped in on its own:
 
 - **Payments.** UPI and card payments are simulated in `cart_page.dart` (`_PaymentSheet`). Integrate Razorpay or Stripe, and confirm payment on a server (e.g. a Cloud Function) before marking orders paid.
-- **Maps & GPS.** `TrackingMap` is a stylised map driven by a 0–1 `riderProgress`. For real maps, use `google_maps_flutter` or `flutter_map`, and have riders publish lat/lng from `geolocator` in place of `TripController`'s timer.
+- **Rider GPS.** The tracking map is real: OpenStreetMap streets, the road route from OSRM, and real restaurant and customer pins. But the rider's position along the route is simulated from `riderProgress` (`TripController`'s timer). For true live tracking, have the rider app publish its `geolocator` position to the order while delivering, and draw that instead.
+- **Map, address and route services.** They're set in `lib/core/config.dart`: OpenStreetMap tiles, Nominatim address lookup and the public OSRM router. All three are free, need no API key, and suit demos and light use, but their usage policies forbid heavy traffic. Before launch, move to a paid provider (Google Maps Platform, Mapbox or MapTiler) by changing those URLs.
 - **Push notifications.** Add `firebase_messaging` and a Cloud Function that runs on order status changes.
 - **Pricing on the server.** Totals are calculated on the client. Recalculate them in a Cloud Function before you trust them.
 - **Stricter rules.** Any rider can read all orders, anyone can sign up as a restaurant partner or rider (no approval step), and restaurant owners and riders can edit any field of orders they handle. Customers can only cancel an unconfirmed order or rate it. Tighten the rest with Cloud Functions-owned status transitions and an admin approval flow.

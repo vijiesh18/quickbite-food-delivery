@@ -8,4 +8,29 @@ class AppConfig {
   /// 5% GST on food, plus a small flat platform fee per order.
   static const taxRate = 0.05;
   static const platformFee = 5.0;
+
+  /// Turns GPS coordinates into a street address ("Detect my location").
+  /// OpenStreetMap's free Nominatim service suits demos and light use (max
+  /// 1 request/second). For production volume, switch to a paid geocoder
+  /// such as Google Maps Geocoding.
+  static const reverseGeocodeUrl = 'https://nominatim.openstreetmap.org/reverse';
+
+  /// Finds coordinates for a typed address (same service as above).
+  static const geocodeSearchUrl = 'https://nominatim.openstreetmap.org/search';
+
+  /// Countries searched for typed addresses (ISO codes, comma separated).
+  static const geocodeCountries = 'in';
+
+  /// Road route between restaurant and customer, for the tracking map.
+  /// The public OSRM server is for demos; use your own OSRM, Mapbox or
+  /// Google Directions in production.
+  static const routeUrl = 'https://router.project-osrm.org/route/v1/driving';
+
+  /// Street map tiles. OpenStreetMap's own servers need no API key and are
+  /// fine for demos and light use (attribution required; no bulk use). Before
+  /// a large launch, switch to a commercial provider (MapTiler, Mapbox,
+  /// Stadia or Google) by changing these three values.
+  static const mapTilesUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  static const mapTilesSubdomains = <String>[];
+  static const mapAttribution = '© OpenStreetMap contributors';
 }

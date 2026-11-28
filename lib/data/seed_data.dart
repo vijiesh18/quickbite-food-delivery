@@ -31,12 +31,16 @@ List<AppUser> seedUsers() => const [
             line1: 'Flat 302, Lakeview Apartments',
             line2: 'MG Road, Bengaluru 560001',
             instructions: 'Ring the bell twice',
+            latitude: 12.9760,
+            longitude: 77.6155,
           ),
           Address(
             id: 'a_work',
             label: 'Work',
             line1: '4th Floor, Prestige Tech Park',
             line2: 'Outer Ring Road, Bengaluru 560103',
+            latitude: 12.9417,
+            longitude: 77.6942,
           ),
         ],
       ),
@@ -74,6 +78,8 @@ List<Restaurant> seedRestaurants({String? ownerForSpice = 'u_restaurant'}) => [
         color: 0xFFFF8A3D,
         ownerId: ownerForSpice,
         address: '14, Residency Road, Bengaluru',
+        latitude: 12.9682,
+        longitude: 77.6006,
         offer: '50% OFF up to ₹100',
       ),
       const Restaurant(
@@ -89,6 +95,8 @@ List<Restaurant> seedRestaurants({String? ownerForSpice = 'u_restaurant'}) => [
         emoji: '🍔',
         color: 0xFFFFB020,
         address: '88, Church Street, Bengaluru',
+        latitude: 12.9751,
+        longitude: 77.6047,
         offer: '₹75 OFF above ₹399',
       ),
       const Restaurant(
@@ -104,6 +112,8 @@ List<Restaurant> seedRestaurants({String? ownerForSpice = 'u_restaurant'}) => [
         emoji: '🍕',
         color: 0xFFF0533F,
         address: '5, Lavelle Road, Bengaluru',
+        latitude: 12.9716,
+        longitude: 77.597,
         offer: 'Free delivery above ₹249',
       ),
       const Restaurant(
@@ -119,6 +129,8 @@ List<Restaurant> seedRestaurants({String? ownerForSpice = 'u_restaurant'}) => [
         emoji: '🥡',
         color: 0xFFB55DE0,
         address: '21, Brigade Road, Bengaluru',
+        latitude: 12.9719,
+        longitude: 77.607,
       ),
       const Restaurant(
         id: 'r_tokyo',
@@ -133,6 +145,8 @@ List<Restaurant> seedRestaurants({String? ownerForSpice = 'u_restaurant'}) => [
         emoji: '🍣',
         color: 0xFF1FB5A8,
         address: '3, Indiranagar 100ft Road, Bengaluru',
+        latitude: 12.9719,
+        longitude: 77.6412,
         offer: '50% OFF up to ₹100',
       ),
       const Restaurant(
@@ -149,6 +163,8 @@ List<Restaurant> seedRestaurants({String? ownerForSpice = 'u_restaurant'}) => [
         color: 0xFFF25C9A,
         isPureVeg: true,
         address: '12, Commercial Street, Bengaluru',
+        latitude: 12.9822,
+        longitude: 77.6078,
       ),
       const Restaurant(
         id: 'r_green',
@@ -163,6 +179,8 @@ List<Restaurant> seedRestaurants({String? ownerForSpice = 'u_restaurant'}) => [
         emoji: '🥗',
         color: 0xFF3DBE6C,
         address: '40, Koramangala 5th Block, Bengaluru',
+        latitude: 12.9352,
+        longitude: 77.6146,
         offer: 'Free delivery above ₹249',
       ),
       const Restaurant(
@@ -179,6 +197,8 @@ List<Restaurant> seedRestaurants({String? ownerForSpice = 'u_restaurant'}) => [
         color: 0xFF5B7CFA,
         isPureVeg: true,
         address: '7, Malleshwaram 8th Cross, Bengaluru',
+        latitude: 13.003,
+        longitude: 77.57,
         offer: '₹75 OFF above ₹399',
       ),
     ];

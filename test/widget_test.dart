@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:food_delivery_app/core/format.dart';
+import 'package:food_delivery_app/core/location.dart';
 import 'package:food_delivery_app/data/models.dart';
 import 'package:food_delivery_app/data/seed_data.dart';
 import 'package:food_delivery_app/state/cart.dart';
@@ -94,5 +95,53 @@ void main() {
     final ids = seedRestaurants().map((r) => r.id).toSet();
     expect(foods.every((f) => ids.contains(f.restaurantId)), isTrue);
     expect(foods.map((f) => f.id).toSet().length, foods.length);
+  });
+
+  group('maps and location', () {
+    test('every sample restaurant and demo address has a map pin', () {
+      expect(seedRestaurants().every((r) => r.hasPin), isTrue);
+      expect(seedUsers().expand((u) => u.addresses).every((a) => a.hasPin), isTrue);
+    });
+
+    test('address pin survives a save/load round trip', () {
+      const a = Address(id: 'a1', label: 'Home', line1: 'Flat 2', line2: 'MG Road', latitude: 12.97, longitude: 77.61);
+      final back = Address.fromMap(a.toMap());
+      expect(back.latitude, 12.97);
+      expect(back.longitude, 77.61);
+      expect(Address.fromMap(const Address(id: 'a2', label: 'Work', line1: 'x').toMap()).hasPin, isFalse);
+    });
+
+    test('orders carry both ends of the route', () {
+      final cart = CartController()..add(biryani, restaurant);
+      final user = seedUsers().firstWhere((u) => u.role == UserRole.customer);
+      final order = cart.buildOrder(user, user.addresses.first);
+      final back = FoodOrder.fromMap(order.id, order.toMap());
+      expect(back.hasRoutePins, isTrue);
+      expect(back.restaurantLat, restaurant.latitude);
+      expect(back.address.longitude, user.addresses.first.longitude);
+    });
+
+    test('reverse-geocoded address splits into building and area lines', () {
+      final parsed = LocationService.parseNominatim({
+        'display_name': 'ignored',
+        'address': {
+          'house_number': '42',
+          'building': 'Lakeview Apartments',
+          'road': 'MG Road',
+          'neighbourhood': 'Shanthala Nagar',
+          'suburb': 'Ashok Nagar',
+          'city': 'Bengaluru',
+          'postcode': '560001',
+        },
+      });
+      expect(parsed!.line1, '42, Lakeview Apartments');
+      expect(parsed.line2, 'MG Road, Shanthala Nagar, Ashok Nagar, Bengaluru 560001');
+    });
+
+    test('reverse geocoding falls back to the display name', () {
+      final parsed = LocationService.parseNominatim({'display_name': 'Somewhere, India'});
+      expect(parsed!.line2, 'Somewhere, India');
+      expect(LocationService.parseNominatim({}), isNull);
+    });
   });
 }

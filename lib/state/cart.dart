@@ -124,6 +124,8 @@ class CartController extends ChangeNotifier {
       restaurantEmoji: r.emoji,
       restaurantColor: r.color,
       restaurantAddress: r.address,
+      restaurantLat: r.latitude,
+      restaurantLng: r.longitude,
       restaurantOwnerId: r.ownerId,
       lines: _lines.values
           .map((l) => OrderLine(

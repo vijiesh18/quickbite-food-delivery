@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/format.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repository.dart';
+import '../shared/live_map.dart';
 import '../shared/order_widgets.dart';
-import '../shared/tracking_map.dart';
 import 'rider_shell.dart';
 
 class RiderActivePage extends StatefulWidget {
@@ -32,6 +33,14 @@ class _RiderActivePageState extends State<RiderActivePage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Opens turn-by-turn directions in Google Maps (app or browser).
+  Future<void> _navigate(double? lat, double? lng, String address) async {
+    final destination = lat != null && lng != null ? '$lat,$lng' : address;
+    final uri = Uri.https('www.google.com', '/maps/dir/', {'api': '1', 'destination': destination, 'travelmode': 'driving'});
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && mounted) showSnack(context, "Couldn't open maps on this device.", error: true);
   }
 
   Future<void> _pickup(FoodOrder o) => _run(() async {
@@ -90,7 +99,7 @@ class _RiderActivePageState extends State<RiderActivePage> {
         children: [
           Stack(
             children: [
-              TrackingMap(order: o, height: 250),
+              LiveDeliveryMap(order: o, height: 300),
               Positioned(
                 left: 12,
                 top: 12,
@@ -108,6 +117,24 @@ class _RiderActivePageState extends State<RiderActivePage> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => pickedUp
+                  ? _navigate(o.address.latitude, o.address.longitude, o.address.full)
+                  : _navigate(o.restaurantLat, o.restaurantLng, o.restaurantAddress),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.primary,
+                side: const BorderSide(color: AppColors.primary),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+              icon: const Icon(Icons.navigation_rounded),
+              label: Text(pickedUp ? 'Navigate to customer' : 'Navigate to ${o.restaurantName}',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+            ),
           ),
           const SizedBox(height: 14),
           if (o.payment == PaymentMethod.cod)

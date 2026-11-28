@@ -8,7 +8,7 @@ import '../../core/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repository.dart';
 import '../shared/order_widgets.dart';
-import '../shared/tracking_map.dart';
+import '../shared/live_map.dart';
 
 class OrderTrackingPage extends StatelessWidget {
   const OrderTrackingPage({super.key, required this.orderId});
@@ -58,7 +58,7 @@ class _TrackingBody extends StatelessWidget {
         _StatusHeader(order: o),
         const SizedBox(height: 14),
         if (o.status != OrderStatus.cancelled) ...[
-          TrackingMap(order: o),
+          LiveDeliveryMap(order: o, height: 280),
           const SizedBox(height: 14),
         ],
         if (o.riderName != null && o.status.isActive)

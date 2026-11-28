@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../app.dart';
+import '../../core/location.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/models.dart';
@@ -28,6 +29,8 @@ class _RestaurantSetupPageState extends State<RestaurantSetupPage> {
   bool _busy = false;
   String? _claiming;
   bool _seeding = false;
+  bool _locating = false;
+  ({double lat, double lng})? _pin; // pickup point from GPS
 
   @override
   void dispose() {
@@ -46,6 +49,24 @@ class _RestaurantSetupPageState extends State<RestaurantSetupPage> {
     }
   }
 
+  /// Fills the pickup address from the device location (GPS).
+  Future<void> _useMyLocation() async {
+    setState(() => _locating = true);
+    try {
+      final loc = await LocationService.detect();
+      if (!mounted) return;
+      setState(() {
+        _pin = (lat: loc.latitude, lng: loc.longitude);
+        if (loc.hasAddress) _address.text = [loc.line1, loc.line2].where((p) => p.isNotEmpty).join(', ');
+      });
+      showSnack(context, loc.hasAddress ? 'Pickup location set from GPS' : 'Location pinned. Please type the street address too.');
+    } on LocationException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
+  }
+
   Future<void> _create() async {
     if (!_form.currentState!.validate()) return;
     final user = context.read<Session>().user!;
@@ -53,6 +74,13 @@ class _RestaurantSetupPageState extends State<RestaurantSetupPage> {
     final cat = categoryById(_category);
     final cuisines = _cuisines.text.split(',').map((c) => c.trim()).where((c) => c.isNotEmpty).toList();
     setState(() => _busy = true);
+    // Pin the pickup point for the delivery map: GPS if used, else look up the typed address.
+    var pin = _pin;
+    if (pin == null) {
+      final hit = await LocationService.geocode(_address.text);
+      if (hit != null) pin = (lat: hit.latitude, lng: hit.longitude);
+    }
+    if (!mounted) return;
     await _run(() => repo.createRestaurant(
           user,
           Restaurant(
@@ -67,6 +95,8 @@ class _RestaurantSetupPageState extends State<RestaurantSetupPage> {
             deliveryMinutes: 30,
             deliveryFee: 29,
             distanceKm: 2.5,
+            latitude: pin?.lat,
+            longitude: pin?.lng,
           ),
         ));
     if (mounted) setState(() => _busy = false);
@@ -143,6 +173,17 @@ class _RestaurantSetupPageState extends State<RestaurantSetupPage> {
                     controller: _address,
                     decoration: const InputDecoration(hintText: 'Pickup address', prefixIcon: Icon(Icons.location_on_outlined)),
                     validator: (v) => (v == null || v.trim().length < 3) ? 'Enter the pickup address' : null,
+                    onChanged: (_) => _pin = null,
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _locating ? null : _useMyLocation,
+                      icon: _locating
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : Icon(_pin == null ? Icons.my_location_rounded : Icons.where_to_vote_rounded, size: 18),
+                      label: Text(_pin == null ? "I'm at the restaurant: use my current location" : 'Pickup pinned from GPS'),
+                    ),
                   ),
                   const SizedBox(height: 14),
                   const Text('Main category', style: TextStyle(fontWeight: FontWeight.w600)),

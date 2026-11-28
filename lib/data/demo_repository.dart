@@ -92,9 +92,46 @@ class DemoRepository extends AppRepository {
           final map = Map<String, dynamic>.from(e);
           return FoodOrder.fromMap(map['id'] as String, map);
         }));
+      _addMissingPins();
     } catch (_) {
       _seed();
     }
+  }
+
+  /// Demo data saved by older versions has no map pins: copy them from the seed.
+  void _addMissingPins() {
+    var changed = false;
+    final seededRestaurants = {for (final r in seedRestaurants()) r.id: r};
+    for (var i = 0; i < _restaurants.length; i++) {
+      final seed = seededRestaurants[_restaurants[i].id];
+      if (!_restaurants[i].hasPin && seed != null && seed.hasPin) {
+        _restaurants[i] = _restaurants[i].copyWith(latitude: seed.latitude, longitude: seed.longitude);
+        changed = true;
+      }
+    }
+    final seededAddresses = {
+      for (final u in seedUsers())
+        for (final a in u.addresses) a.id: a,
+    };
+    for (final u in _users.values.toList()) {
+      var touched = false;
+      final addresses = [
+        for (final a in u.addresses)
+          if (!a.hasPin && (seededAddresses[a.id]?.hasPin ?? false))
+            (() {
+              touched = true;
+              final seed = seededAddresses[a.id]!;
+              return a.withPin(seed.latitude!, seed.longitude!);
+            })()
+          else
+            a,
+      ];
+      if (touched) {
+        _users[u.id] = u.copyWith(addresses: addresses);
+        changed = true;
+      }
+    }
+    if (changed) _save();
   }
 
   void _seed() {

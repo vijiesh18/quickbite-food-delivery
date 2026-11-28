@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 double _d(Object? v, [double fallback = 0]) => v is num ? v.toDouble() : fallback;
 int _i(Object? v, [int fallback = 0]) => v is num ? v.toInt() : fallback;
 String _s(Object? v, [String fallback = '']) => v is String ? v : fallback;
+double? _dn(Object? v) => v is num ? v.toDouble() : null;
 String? _sn(Object? v) => v is String && v.isNotEmpty ? v : null;
 bool _b(Object? v, [bool fallback = false]) => v is bool ? v : fallback;
 List<String> _ls(Object? v) => v is List ? v.whereType<String>().toList() : <String>[];
@@ -83,6 +84,8 @@ class Address {
     required this.line1,
     this.line2 = '',
     this.instructions = '',
+    this.latitude,
+    this.longitude,
   });
 
   final String id;
@@ -90,6 +93,15 @@ class Address {
   final String line1;
   final String line2;
   final String instructions;
+
+  /// GPS pin, when the address was detected from the device location.
+  final double? latitude;
+  final double? longitude;
+
+  bool get hasPin => latitude != null && longitude != null;
+
+  Address withPin(double lat, double lng) =>
+      Address(id: id, label: label, line1: line1, line2: line2, instructions: instructions, latitude: lat, longitude: lng);
 
   String get full => line2.isEmpty ? line1 : '$line1, $line2';
 
@@ -105,6 +117,8 @@ class Address {
         'line1': line1,
         'line2': line2,
         'instructions': instructions,
+        if (hasPin) 'lat': latitude,
+        if (hasPin) 'lng': longitude,
       };
 
   factory Address.fromMap(Map<String, dynamic> m) => Address(
@@ -113,6 +127,8 @@ class Address {
         line1: _s(m['line1']),
         line2: _s(m['line2']),
         instructions: _s(m['instructions']),
+        latitude: _dn(m['lat']),
+        longitude: _dn(m['lng']),
       );
 }
 
@@ -213,6 +229,8 @@ class Restaurant {
     this.ownerId,
     this.address = '',
     this.offer,
+    this.latitude,
+    this.longitude,
   });
 
   final String id;
@@ -232,11 +250,17 @@ class Restaurant {
   final String address;
   final String? offer;
 
+  /// Pickup point on the map.
+  final double? latitude;
+  final double? longitude;
+
+  bool get hasPin => latitude != null && longitude != null;
+
   Color get colorValue => Color(color);
   String get cuisineLine => cuisines.join(' • ');
   String get etaLabel => '$deliveryMinutes-${deliveryMinutes + 5} min';
 
-  Restaurant copyWith({bool? isOpen, String? ownerId}) => Restaurant(
+  Restaurant copyWith({bool? isOpen, String? ownerId, double? latitude, double? longitude}) => Restaurant(
         id: id,
         name: name,
         tagline: tagline,
@@ -253,6 +277,8 @@ class Restaurant {
         ownerId: ownerId ?? this.ownerId,
         address: address,
         offer: offer,
+        latitude: latitude ?? this.latitude,
+        longitude: longitude ?? this.longitude,
       );
 
   Map<String, dynamic> toMap() => {
@@ -271,6 +297,8 @@ class Restaurant {
         'ownerId': ownerId,
         'address': address,
         'offer': offer,
+        if (hasPin) 'lat': latitude,
+        if (hasPin) 'lng': longitude,
       };
 
   factory Restaurant.fromMap(String id, Map<String, dynamic> m) => Restaurant(
@@ -290,6 +318,8 @@ class Restaurant {
         ownerId: _sn(m['ownerId']),
         address: _s(m['address']),
         offer: _sn(m['offer']),
+        latitude: _dn(m['lat']),
+        longitude: _dn(m['lng']),
       );
 }
 
@@ -547,6 +577,8 @@ class FoodOrder {
     required this.restaurantEmoji,
     required this.restaurantColor,
     required this.restaurantAddress,
+    this.restaurantLat,
+    this.restaurantLng,
     this.restaurantOwnerId,
     this.riderId,
     this.riderName,
@@ -580,6 +612,10 @@ class FoodOrder {
   final String restaurantEmoji;
   final int restaurantColor;
   final String restaurantAddress;
+
+  /// Pickup pin (copied from the restaurant when the order is placed).
+  final double? restaurantLat;
+  final double? restaurantLng;
   final String? restaurantOwnerId;
   final String? riderId;
   final String? riderName;
@@ -606,6 +642,9 @@ class FoodOrder {
   DateTime get createdAt => DateTime.fromMillisecondsSinceEpoch(createdAtMs);
   int get itemCount => lines.fold(0, (sum, l) => sum + l.qty);
   Color get restaurantColorValue => Color(restaurantColor);
+
+  /// Both ends of the trip are pinned, so a real map can be drawn.
+  bool get hasRoutePins => restaurantLat != null && restaurantLng != null && address.hasPin;
 
   /// What a delivery partner earns for this trip.
   double get riderPayout => math.max(35, deliveryFee + 20).toDouble();
@@ -636,6 +675,8 @@ class FoodOrder {
         restaurantEmoji: restaurantEmoji,
         restaurantColor: restaurantColor,
         restaurantAddress: restaurantAddress,
+        restaurantLat: restaurantLat,
+        restaurantLng: restaurantLng,
         restaurantOwnerId: restaurantOwnerId,
         riderId: riderId ?? this.riderId,
         riderName: riderName ?? this.riderName,
@@ -676,6 +717,8 @@ class FoodOrder {
         'restaurantEmoji': restaurantEmoji,
         'restaurantColor': restaurantColor,
         'restaurantAddress': restaurantAddress,
+        'restaurantLat': restaurantLat,
+        'restaurantLng': restaurantLng,
         'restaurantOwnerId': restaurantOwnerId,
         'riderId': riderId,
         'riderName': riderName,
@@ -711,6 +754,8 @@ class FoodOrder {
         restaurantEmoji: _s(m['restaurantEmoji'], '🍽️'),
         restaurantColor: _i(m['restaurantColor'], 0xFFFF4B3A),
         restaurantAddress: _s(m['restaurantAddress']),
+        restaurantLat: _dn(m['restaurantLat']),
+        restaurantLng: _dn(m['restaurantLng']),
         restaurantOwnerId: _sn(m['restaurantOwnerId']),
         riderId: _sn(m['riderId']),
         riderName: _sn(m['riderName']),
