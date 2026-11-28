@@ -76,8 +76,18 @@ service cloud.firestore {
             || (resource.data.status == 'placed' && request.resource.data.status == 'cancelled'))) ||
         // Restaurant owner: move the order through the kitchen.
         resource.data.restaurantOwnerId == request.auth.uid ||
-        // Rider: take an unassigned job, then update their own delivery.
-        (hasRole('rider') && (resource.data.riderId == null || resource.data.riderId == request.auth.uid))
+        // Rider: take an unassigned job...
+        (hasRole('rider') && resource.data.riderId == null
+          && request.resource.data.riderId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['riderId', 'riderName', 'riderPhone', 'updatedAt'])) ||
+        // ...then update only their own delivery: pickup / drop-off status,
+        // trip progress and their live GPS position.
+        (hasRole('rider') && resource.data.riderId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'statusTimes', 'updatedAt', 'riderProgress',
+                         'riderLat', 'riderLng', 'riderHeading', 'riderLocAt'])
+          && request.resource.data.status in [resource.data.status, 'pickedUp', 'delivered'])
       );
     }
   }

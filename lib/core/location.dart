@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 
 import 'config.dart';
+import 'geo.dart';
 
 /// Why the current location could not be read.
 enum LocationProblem {
@@ -30,7 +31,7 @@ class LocationException implements Exception {
   final LocationProblem problem;
 
   String get message => switch (problem) {
-        LocationProblem.serviceOff => 'Your location (GPS) is turned off. Turn it on to detect your address.',
+        LocationProblem.serviceOff => 'Your location (GPS) is turned off. Turn it on and try again.',
         LocationProblem.denied => 'Location permission was not given. You can type your address instead.',
         LocationProblem.blocked => kIsWeb
             ? 'Location is blocked for this site. Allow it in your browser\'s site settings, then try again.'
@@ -77,28 +78,41 @@ class DetectedLocation {
 class LocationService {
   const LocationService._();
 
+  /// Makes sure location is on and permitted, asking the user if needed.
+  /// Throws a [LocationException] explaining what is missing.
+  static Future<void> ensureAccess() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      throw const LocationException(LocationProblem.serviceOff);
+    }
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    if (permission == LocationPermission.deniedForever) {
+      throw const LocationException(LocationProblem.blocked);
+    }
+    if (permission == LocationPermission.denied) {
+      throw const LocationException(LocationProblem.denied);
+    }
+  }
+
+  /// Turns a geolocator error into a [LocationException].
+  static LocationException describe(Object e) => switch (e) {
+        LocationException() => e,
+        TimeoutException() => const LocationException(LocationProblem.timeout),
+        PermissionDeniedException() => const LocationException(LocationProblem.blocked),
+        LocationServiceDisabledException() => const LocationException(LocationProblem.serviceOff),
+        _ => const LocationException(LocationProblem.unavailable),
+      };
+
   /// Current position, asking for permission if needed.
   static Future<Position> currentPosition() async {
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        throw const LocationException(LocationProblem.serviceOff);
-      }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.deniedForever) {
-        throw const LocationException(LocationProblem.blocked);
-      }
-      if (permission == LocationPermission.denied) {
-        throw const LocationException(LocationProblem.denied);
-      }
+      await ensureAccess();
       try {
         return await _fix();
-      } on LocationServiceDisabledException {
-        // On Android, declining Google's "Location Accuracy" prompt is reported
-        // as "location off" even though GPS is on: retry with plain GPS.
-        if (_isAndroid && await Geolocator.isLocationServiceEnabled()) return await _fix(plainGps: true);
+      } on LocationServiceDisabledException catch (e) {
+        if (await plainGpsWorks(e)) return await _fix(plainGps: true);
         rethrow;
       }
     } on LocationException {
@@ -119,6 +133,12 @@ class LocationService {
   }
 
   static bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  /// On Android, declining Google's "Location Accuracy" prompt is reported
+  /// as "location off" even though GPS is on. True when that is the case, so
+  /// plain GPS can be used instead.
+  static Future<bool> plainGpsWorks(Object error) async =>
+      _isAndroid && error is LocationServiceDisabledException && await Geolocator.isLocationServiceEnabled();
 
   /// One position fix. The time limit is generous because it also covers any
   /// system prompt the user is reading.
@@ -192,16 +212,68 @@ class LocationService {
     }
   }
 
+  /// Continuous position updates for sharing the rider's location. On
+  /// Android a notification keeps updates flowing while the rider has Google
+  /// Maps (or any other app) in front.
+  ///
+  /// [plainGps] skips Google's fused provider (see [plainGpsWorks]).
+  static Stream<Position> positionStream({bool plainGps = false}) {
+    final LocationSettings settings;
+    if (_isAndroid) {
+      settings = AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 5,
+        intervalDuration: const Duration(seconds: 3),
+        forceLocationManager: plainGps,
+        foregroundNotificationConfig: const ForegroundNotificationConfig(
+          notificationTitle: 'Sharing your live location',
+          notificationText: 'The customer can see you on the map until the order is delivered.',
+          notificationChannelName: 'Live delivery location',
+          notificationIcon: AndroidResource(name: 'ic_stat_delivery', defType: 'drawable'),
+          enableWakeLock: true,
+          setOngoing: true,
+        ),
+      );
+    } else if (!kIsWeb && (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS)) {
+      settings = AppleSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 5,
+        activityType: ActivityType.automotiveNavigation,
+        pauseLocationUpdatesAutomatically: false,
+      );
+    } else {
+      settings = const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5);
+    }
+    return Geolocator.getPositionStream(locationSettings: settings);
+  }
+
+  static String _routeKey(GeoPoint from, GeoPoint to) => '${from.lat},${from.lng}>${to.lat},${to.lng}';
+
+  /// The road route between two points if it has already been fetched.
+  static List<GeoPoint>? cachedRoute(GeoPoint? from, GeoPoint? to) =>
+      from == null || to == null ? null : _routeCache[_routeKey(from, to)]?.points;
+
   /// Road route between two points: the path to draw plus distance (metres)
   /// and driving time (seconds). Null if no route service is reachable.
-  static Future<({List<(double, double)> points, double meters, double seconds})?> route(
-    (double, double) from,
-    (double, double) to,
-  ) async {
-    final key = '${from.$1},${from.$2}>${to.$1},${to.$2}';
+  static Future<({List<GeoPoint> points, double meters, double seconds})?> route(GeoPoint from, GeoPoint to) async {
+    final key = _routeKey(from, to);
     final cached = _routeCache[key];
     if (cached != null) return cached;
-    final uri = Uri.parse('${AppConfig.routeUrl}/${from.$2},${from.$1};${to.$2},${to.$1}')
+    final pending = _routeRequests[key];
+    if (pending != null) return pending;
+    final request = _fetchRoute(from, to);
+    _routeRequests[key] = request;
+    try {
+      final r = await request;
+      if (r != null) _routeCache[key] = r;
+      return r;
+    } finally {
+      _routeRequests.remove(key);
+    }
+  }
+
+  static Future<({List<GeoPoint> points, double meters, double seconds})?> _fetchRoute(GeoPoint from, GeoPoint to) async {
+    final uri = Uri.parse('${AppConfig.routeUrl}/${from.lng},${from.lat};${to.lng},${to.lat}')
         .replace(queryParameters: {'overview': 'full', 'geometries': 'geojson'});
     try {
       final res = await http.get(uri).timeout(const Duration(seconds: 12));
@@ -212,20 +284,41 @@ class LocationService {
       final r = routes.first as Map;
       final coords = (r['geometry'] as Map)['coordinates'] as List;
       final result = (
-        points: [for (final c in coords) ((c[1] as num).toDouble(), (c[0] as num).toDouble())],
+        points: <GeoPoint>[for (final c in coords) (lat: (c[1] as num).toDouble(), lng: (c[0] as num).toDouble())],
         meters: (r['distance'] as num).toDouble(),
         seconds: (r['duration'] as num).toDouble(),
       );
-      if (result.points.length < 2) return null;
-      _routeCache[key] = result;
-      return result;
+      return result.points.length < 2 ? null : result;
     } catch (e) {
       debugPrint('Routing failed: $e');
       return null;
     }
   }
 
-  static final _routeCache = <String, ({List<(double, double)> points, double meters, double seconds})>{};
+  static final _routeCache = <String, ({List<GeoPoint> points, double meters, double seconds})>{};
+  static final _routeRequests = <String, Future<({List<GeoPoint> points, double meters, double seconds})?>>{};
+
+  /// The nearest point on a road to [p], and how far away it is (metres).
+  static Future<({GeoPoint point, double meters})?> nearestRoad(GeoPoint p) async {
+    final uri = Uri.parse('${AppConfig.nearestUrl}/${p.lng},${p.lat}').replace(queryParameters: {'number': '1'});
+    try {
+      final res = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return null;
+      final body = jsonDecode(utf8.decode(res.bodyBytes));
+      final wps = body is Map ? body['waypoints'] : null;
+      if (wps is! List || wps.isEmpty || wps.first is! Map) return null;
+      final w = wps.first as Map;
+      final loc = w['location'];
+      if (loc is! List || loc.length < 2) return null;
+      return (
+        point: (lat: (loc[1] as num).toDouble(), lng: (loc[0] as num).toDouble()),
+        meters: (w['distance'] as num?)?.toDouble() ?? 0,
+      );
+    } catch (e) {
+      debugPrint('Nearest-road lookup failed: $e');
+      return null;
+    }
+  }
 
   static Map<String, String> get _headers => {
         'Accept-Language': 'en',

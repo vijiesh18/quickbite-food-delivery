@@ -30,7 +30,7 @@ class QuickBiteApp extends StatelessWidget {
       providers: [
         Provider<AppRepository>.value(value: repo),
         ChangeNotifierProvider(create: (_) => Session(repo, prefs)),
-        ChangeNotifierProvider(create: (_) => Catalog(repo)),
+        ChangeNotifierProvider(create: (context) => Catalog(repo, session: context.read<Session>())),
         ChangeNotifierProvider(create: (_) => CartController()),
         ChangeNotifierProvider(create: (_) => CustomerNav()),
       ],

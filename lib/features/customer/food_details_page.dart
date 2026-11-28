@@ -91,7 +91,11 @@ class _FoodDetailsPageState extends State<FoodDetailsPage> {
                 padding: const EdgeInsets.fromLTRB(16, 90, 16, 8),
                 child: Hero(
                   tag: 'food-${item.id}',
-                  child: FoodArt(emoji: item.emoji, color: item.colorValue, radius: 28, emojiScale: 0.55, imageUrl: item.imageUrl),
+                  // Material keeps the emoji's text style during the flight (no yellow underline).
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: FoodArt(emoji: item.emoji, color: item.colorValue, radius: 28, emojiScale: 0.55, imageUrl: item.imageUrl),
+                  ),
                 ),
               ),
             ),
@@ -150,7 +154,7 @@ class _FoodDetailsPageState extends State<FoodDetailsPage> {
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
                       IconStat(icon: Icons.schedule_rounded, label: r?.etaLabel ?? '--', color: AppColors.info),
-                      IconStat(icon: Icons.near_me_rounded, label: '${r?.distanceKm.toStringAsFixed(1) ?? '-'} km', color: AppColors.success),
+                      IconStat(icon: Icons.near_me_rounded, label: r?.distanceLabel ?? '- km', color: AppColors.success),
                       IconStat(icon: Icons.local_fire_department_rounded, label: item.calories > 0 ? '${item.calories} kcal' : '—', color: AppColors.accent),
                       IconStat(icon: Icons.delivery_dining_rounded, label: r == null ? '—' : money(r.deliveryFee), color: AppColors.primary),
                     ],

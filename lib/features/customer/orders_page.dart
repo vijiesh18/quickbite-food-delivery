@@ -26,6 +26,10 @@ class OrdersPage extends StatelessWidget {
       showSnack(context, '${order.restaurantName} is not taking orders right now', error: true);
       return;
     }
+    if (r.tooFar) {
+      showSnack(context, "${order.restaurantName} doesn't deliver to your selected address", error: true);
+      return;
+    }
     if (!cart.isEmpty && cart.restaurant?.id != r.id) {
       final ok = await confirmDialog(
         context,

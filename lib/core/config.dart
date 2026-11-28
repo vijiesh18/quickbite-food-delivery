@@ -26,6 +26,9 @@ class AppConfig {
   /// Google Directions in production.
   static const routeUrl = 'https://router.project-osrm.org/route/v1/driving';
 
+  /// Snaps a point to the nearest road (same OSRM server as [routeUrl]).
+  static const nearestUrl = 'https://router.project-osrm.org/nearest/v1/driving';
+
   /// Street map tiles. OpenStreetMap's own servers need no API key and are
   /// fine for demos and light use (attribution required; no bulk use). Before
   /// a large launch, switch to a commercial provider (MapTiler, Mapbox,

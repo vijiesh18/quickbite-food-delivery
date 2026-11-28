@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/format.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/models.dart';
@@ -48,7 +49,7 @@ class _RestaurantShellState extends State<RestaurantShell> {
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
           backgroundColor: AppColors.primary,
-          content: Text('🔔 New order #${fresh.first.id} • ${fresh.first.itemCount} items'),
+          content: Text('🔔 New order #${fresh.first.id} • ${plural(fresh.first.itemCount, 'item')}'),
           persist: false,
           duration: const Duration(seconds: 6),
           action: SnackBarAction(label: 'VIEW', textColor: Colors.white, onPressed: () => setState(() => _tab = 0)),

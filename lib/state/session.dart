@@ -41,15 +41,24 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  String _addressKey(String uid) => 'qb_address_$uid';
+
   void _ensureAddressSelection() {
     final u = user;
     if (u == null) {
       _selectedAddressId = null;
       return;
     }
+    // The address picked last time on this device, if it still exists.
+    _selectedAddressId ??= _prefs.getString(_addressKey(u.id));
     if (!u.addresses.any((a) => a.id == _selectedAddressId)) {
       _selectedAddressId = u.addresses.isEmpty ? null : u.addresses.first.id;
     }
+  }
+
+  void _rememberAddress(String id) {
+    final u = user;
+    if (u != null) _prefs.setString(_addressKey(u.id), id);
   }
 
   Address? get selectedAddress {
@@ -63,6 +72,7 @@ class Session extends ChangeNotifier {
 
   void selectAddress(String id) {
     _selectedAddressId = id;
+    _rememberAddress(id);
     notifyListeners();
   }
 
@@ -94,6 +104,7 @@ class Session extends ChangeNotifier {
       list[i] = address;
     }
     _selectedAddressId = address.id;
+    _rememberAddress(address.id);
     await _update(u.copyWith(addresses: list));
   }
 

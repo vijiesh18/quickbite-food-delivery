@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/format.dart';
+import '../../core/location.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/models.dart';
@@ -99,6 +100,7 @@ class _RestaurantOrdersPageState extends State<RestaurantOrdersPage> {
                     ),
                   ),
                 ),
+              SliverToBoxAdapter(child: _PickupLocation(restaurant: r)),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
@@ -374,4 +376,62 @@ class _OrderTicketState extends State<_OrderTicket> {
         decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
         child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13)),
       );
+}
+
+/// Where riders collect orders. Customers' distances and delivery times are
+/// measured from here, so partners can re-pin it from the shop with GPS.
+class _PickupLocation extends StatefulWidget {
+  const _PickupLocation({required this.restaurant});
+  final Restaurant restaurant;
+
+  @override
+  State<_PickupLocation> createState() => _PickupLocationState();
+}
+
+class _PickupLocationState extends State<_PickupLocation> {
+  bool _busy = false;
+
+  Future<void> _useGps() async {
+    final r = widget.restaurant;
+    final repo = context.read<AppRepository>();
+    setState(() => _busy = true);
+    try {
+      final loc = await LocationService.detect();
+      if (!mounted) return;
+      final address = loc.hasAddress ? [loc.line1, loc.line2].where((p) => p.isNotEmpty).join(', ') : r.address;
+      final ok = await confirmDialog(
+        context,
+        title: 'Set pickup location here?',
+        message: '${address.isEmpty ? 'Your current location' : address}\n\n'
+            'Riders will come here, and customers see delivery times from this spot.',
+        confirm: 'Set location',
+      );
+      if (!ok || !mounted) return;
+      await repo.updateRestaurantLocation(r.id, (lat: loc.latitude, lng: loc.longitude), address);
+      if (mounted) showSnack(context, 'Pickup location updated');
+    } on LocationException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    } on AppException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.restaurant;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+      child: InfoBanner(
+        icon: r.hasPin ? Icons.storefront_rounded : Icons.wrong_location_rounded,
+        color: r.hasPin ? AppColors.info : AppColors.nonVeg,
+        text: r.hasPin
+            ? 'Pickup: ${r.address.isEmpty ? 'pinned on the map' : r.address}'
+            : "Pickup location isn't pinned yet, so customers can't see distance or delivery times. Set it from the restaurant.",
+        action: _busy ? 'Locating…' : (r.hasPin ? 'Update' : 'Use GPS'),
+        onAction: _busy ? null : _useGps,
+      ),
+    );
+  }
 }

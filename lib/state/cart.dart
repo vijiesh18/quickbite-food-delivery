@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../core/config.dart';
+import '../core/geo.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
 
@@ -110,10 +111,14 @@ class CartController extends ChangeNotifier {
   static double _round(double v) => (v * 100).round() / 100;
   static String _rupees(double v) => '₹${v.ceil()}';
 
-  /// Snapshot of the cart as an order ready to be placed.
-  FoodOrder buildOrder(AppUser customer, Address address) {
-    final r = restaurant!;
-    final prep = (r.deliveryMinutes * 0.55).round();
+  /// Snapshot of the cart as an order ready to be placed. [from] is the
+  /// up-to-date restaurant and [tripKm] the road distance to [address], when
+  /// known; delivery time is worked out from that distance.
+  FoodOrder buildOrder(AppUser customer, Address address, {Restaurant? from, double? tripKm}) {
+    final r = from ?? restaurant!;
+    final prep = r.prep;
+    final pin = r.pin, drop = address.pin;
+    final km = tripKm ?? (pin != null && drop != null ? DeliveryModel.roadKm(pin, drop) : null);
     return FoodOrder(
       id: newOrderId(),
       customerId: customer.id,
@@ -152,7 +157,8 @@ class CartController extends ChangeNotifier {
       statusTimes: {OrderStatus.placed.name: nowMs()},
       note: note.trim(),
       prepMinutes: prep,
-      travelMinutes: math.max(8, r.deliveryMinutes - prep),
+      travelMinutes: km == null ? math.max(8, r.deliveryMinutes - prep) : DeliveryModel.travelMinutes(km),
+      distanceKm: km == null ? 0 : (km * 100).round() / 100,
     );
   }
 }

@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/geo.dart';
+import '../core/location.dart';
 import 'models.dart';
 import 'repository.dart';
 import 'seed_data.dart';
@@ -31,6 +34,11 @@ class DemoRepository extends AppRepository {
   static const _kState = 'qb_demo_state_v1';
   static const _kSession = 'qb_demo_session';
   static const _kSim = 'qb_demo_simulate';
+  static const _kOwnerPins = 'qb_demo_owner_pins';
+
+  /// Restaurants whose partner pinned the pickup point by hand; the demo
+  /// never moves those.
+  Set<String> get _ownerPinned => (_prefs.getStringList(_kOwnerPins) ?? const []).toSet();
 
   AppUser? get _me => _sessionUid == null ? null : _users[_sessionUid];
 
@@ -311,7 +319,122 @@ class DemoRepository extends AppRepository {
   }
 
   @override
+  Future<void> updateRestaurantLocation(String restaurantId, GeoPoint pin, String address) async {
+    final i = _restaurants.indexWhere((r) => r.id == restaurantId);
+    if (i < 0) throw const AppException('Restaurant not found');
+    _restaurants[i] = _restaurants[i].copyWith(latitude: pin.lat, longitude: pin.lng, address: address);
+    _prefs.setStringList(_kOwnerPins, {..._ownerPinned, restaurantId}.toList());
+    _emit();
+  }
+
+  @override
   Future<void> loadSampleCatalog() async {}
+
+  // ---------------------------------------------------------------------------
+  // Demo area: the sample restaurants follow the customer, so the demo works
+  // in any city. Their layout is kept, centred on the delivery address, and
+  // each one is snapped onto a real road and given its real street address.
+  // ---------------------------------------------------------------------------
+  int _areaRun = 0;
+
+  /// Network lookups used to place the sample restaurants (replaceable in tests).
+  @visibleForTesting
+  Future<({GeoPoint point, double meters})?> Function(GeoPoint p) nearestRoad = LocationService.nearestRoad;
+  @visibleForTesting
+  Future<({String line1, String line2})?> Function(double lat, double lng) reverseGeocode = LocationService.reverseGeocode;
+  @visibleForTesting
+  Duration geocodeGap = const Duration(milliseconds: 1100);
+
+  @override
+  Future<void> prepareDeliveryArea(GeoPoint point) async {
+    final pinned = _ownerPinned;
+    final seeds = {
+      for (final r in seedRestaurants())
+        if (r.hasPin && !pinned.contains(r.id)) r.id: r,
+    };
+    final movable = _restaurants.where((r) => seeds.containsKey(r.id)).toList();
+    if (movable.isEmpty) return;
+    final inRange = movable.where((r) => r.hasPin && DeliveryModel.roadKm(r.pin!, point) <= DeliveryModel.maxDeliveryKm * 0.8);
+    if (inRange.length > movable.length ~/ 2) return; // already serving this area
+    final run = ++_areaRun;
+
+    final home = _centreOf(seedRestaurants().where((r) => r.hasPin));
+    if (DeliveryModel.roadKm(home, point) <= DeliveryModel.maxDeliveryKm) {
+      // Back in the original city: restore the original layout.
+      _placeSamples({for (final s in seeds.values) s.id: s.pin!}, addresses: {for (final s in seeds.values) s.id: s.address});
+      _emit();
+      return;
+    }
+
+    final placed = {for (final s in seeds.values) s.id: _shifted(s.pin!, home, point)};
+    _placeSamples(placed, addresses: {for (final id in placed.keys) id: ''});
+    _emit();
+
+    // Snap onto roads, one request at a time (polite to the free server).
+    for (final id in placed.keys.toList()) {
+      final snapped = await _snapToRoad(placed[id]!, point);
+      if (run != _areaRun) return;
+      if (snapped != null) placed[id] = snapped;
+    }
+    _placeSamples(placed);
+    _emit();
+
+    // Street addresses (the free geocoder allows one request per second).
+    for (final id in placed.keys) {
+      final a = await reverseGeocode(placed[id]!.lat, placed[id]!.lng);
+      if (run != _areaRun) return;
+      if (a != null) {
+        _placeSamples({id: placed[id]!}, addresses: {id: [a.line1, a.line2].where((p) => p.isNotEmpty).join(', ')});
+        _emit();
+      }
+      await Future<void>.delayed(geocodeGap);
+      if (run != _areaRun) return;
+    }
+  }
+
+  static GeoPoint _centreOf(Iterable<Restaurant> rs) {
+    var lat = 0.0, lng = 0.0;
+    for (final r in rs) {
+      lat += r.latitude!;
+      lng += r.longitude!;
+    }
+    return (lat: lat / rs.length, lng: lng / rs.length);
+  }
+
+  /// [p]'s position relative to [from], moved to be relative to [to]. Very
+  /// close spots are pushed out a little so every trip is a real ride.
+  static GeoPoint _shifted(GeoPoint p, GeoPoint from, GeoPoint to) {
+    var dLat = p.lat - from.lat, dLng = p.lng - from.lng;
+    final km = Geo.meters(from, p) / 1000;
+    const minKm = 0.9;
+    if (km < minKm) {
+      final angle = km < 0.01 ? p.lat * 1000 % (2 * math.pi) : math.atan2(dLat, dLng);
+      final degLat = minKm / 111.32, degLng = minKm / (111.32 * math.cos(to.lat * math.pi / 180));
+      dLat = math.sin(angle) * degLat;
+      dLng = math.cos(angle) * degLng;
+    }
+    return (lat: to.lat + dLat, lng: to.lng + dLng);
+  }
+
+  /// The nearest road to [p]; if that is far (water, fields), the road
+  /// nearest to the mirror-image spot on the other side of [centre].
+  Future<GeoPoint?> _snapToRoad(GeoPoint p, GeoPoint centre) async {
+    final a = await nearestRoad(p);
+    if (a != null && a.meters < 400) return a.point;
+    final mirror = (lat: 2 * centre.lat - p.lat, lng: 2 * centre.lng - p.lng);
+    final b = await nearestRoad(mirror);
+    if (b != null && (a == null || b.meters < a.meters)) return b.point;
+    return a?.point;
+  }
+
+  void _placeSamples(Map<String, GeoPoint> pins, {Map<String, String>? addresses}) {
+    for (var i = 0; i < _restaurants.length; i++) {
+      final r = _restaurants[i];
+      final pin = pins[r.id];
+      if (pin == null) continue;
+      _restaurants[i] = r.copyWith(latitude: pin.lat, longitude: pin.lng, address: addresses?[r.id]);
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Orders
@@ -381,6 +504,19 @@ class DemoRepository extends AppRepository {
   }
 
   @override
+  Future<void> updateRiderLocation(String orderId, GeoPoint at, {double? heading, double? progress}) async {
+    final i = _orderIndex(orderId);
+    _orders[i] = _orders[i].copyWith(
+      riderLat: at.lat,
+      riderLng: at.lng,
+      riderHeading: heading,
+      riderLocAtMs: nowMs(),
+      riderProgress: progress?.clamp(0, 1).toDouble(),
+    );
+    _emit();
+  }
+
+  @override
   Future<void> rateOrder(String orderId, int rating) async {
     final i = _orderIndex(orderId);
     _orders[i] = _orders[i].copyWith(rating: rating);
@@ -403,6 +539,7 @@ class DemoRepository extends AppRepository {
   @override
   Future<void> resetDemoData() async {
     final uid = _sessionUid;
+    _prefs.remove(_kOwnerPins);
     _seed();
     _changes.add(null);
     final me = uid == null ? null : _users[uid];
@@ -444,7 +581,7 @@ class DemoRepository extends AppRepository {
           }
         case OrderStatus.pickedUp:
           if (simRider) {
-            final p = math.min(1.0, o.riderProgress + 0.04);
+            final p = math.min(1.0, o.riderProgress + simulatedTripStep(o));
             next = p >= 1
                 ? o.copyWith(riderProgress: 1).advancedTo(OrderStatus.delivered, atMs: now)
                 : o.copyWith(riderProgress: p);

@@ -23,6 +23,10 @@ Future<bool> addToCart(BuildContext context, FoodItem item, {int qty = 1}) async
     showSnack(context, '${r.name} is closed right now', error: true);
     return false;
   }
+  if (r.tooFar) {
+    showSnack(context, "${r.name} doesn't deliver to your selected address (${r.distanceLabel} away)", error: true);
+    return false;
+  }
   if (!item.isAvailable) {
     showSnack(context, '${item.name} is currently unavailable', error: true);
     return false;
@@ -96,7 +100,10 @@ class PopularFoodCard extends StatelessWidget {
               children: [
                 Hero(
                   tag: 'food-${item.id}',
-                  child: FoodArt(emoji: item.emoji, color: item.colorValue, width: 148, height: 118, radius: 18, emojiScale: 0.55),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: FoodArt(emoji: item.emoji, color: item.colorValue, width: 148, height: 118, radius: 18, emojiScale: 0.55),
+                  ),
                 ),
                 Positioned(top: 6, right: 6, child: FavoriteButton(foodId: item.id, size: 30)),
                 Positioned(left: 8, top: 8, child: _VegBadge(isVeg: item.isVeg)),
@@ -311,22 +318,23 @@ class RestaurantCard extends StatelessWidget {
                     ),
                   ),
                 ),
-              Positioned(
-                right: 12,
-                top: 12,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.schedule_rounded, size: 14, color: AppColors.ink),
-                      const SizedBox(width: 4),
-                      Text(r.etaLabel, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                    ],
+              if (!r.tooFar)
+                Positioned(
+                  right: 12,
+                  top: 12,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.schedule_rounded, size: 14, color: AppColors.ink),
+                        const SizedBox(width: 4),
+                        Text(r.etaLabel, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              if (!r.isOpen)
+              if (!r.canOrder)
                 Positioned.fill(
                   child: Container(
                     decoration: BoxDecoration(
@@ -334,8 +342,8 @@ class RestaurantCard extends StatelessWidget {
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
                     ),
                     alignment: Alignment.center,
-                    child: const Text('Currently closed',
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16)),
+                    child: Text(!r.isOpen ? 'Currently closed' : "Too far to deliver to you",
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16)),
                   ),
                 ),
             ],
@@ -360,7 +368,7 @@ class RestaurantCard extends StatelessWidget {
                   children: [
                     const Icon(Icons.near_me_rounded, size: 14, color: AppColors.muted),
                     const SizedBox(width: 4),
-                    Text('${r.distanceKm.toStringAsFixed(1)} km', style: const TextStyle(color: AppColors.body, fontSize: 12.5)),
+                    Text(r.distanceLabel, style: const TextStyle(color: AppColors.body, fontSize: 12.5)),
                     const SizedBox(width: 12),
                     const Icon(Icons.delivery_dining_rounded, size: 16, color: AppColors.muted),
                     const SizedBox(width: 4),

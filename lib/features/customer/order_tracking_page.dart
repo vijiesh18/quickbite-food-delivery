@@ -74,7 +74,10 @@ class _TrackingBody extends StatelessWidget {
                     children: [
                       Text(o.riderName!, style: const TextStyle(fontWeight: FontWeight.w700)),
                       Text(
-                        o.status == OrderStatus.pickedUp ? 'Your delivery partner is on the way' : 'Heading to the restaurant',
+                        [
+                          o.status == OrderStatus.pickedUp ? 'Your delivery partner is on the way' : 'Heading to the restaurant',
+                          if (o.hasLiveRider) ' · live GPS',
+                        ].join(),
                         style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
                       ),
                     ],

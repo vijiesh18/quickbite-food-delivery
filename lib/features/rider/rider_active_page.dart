@@ -1,12 +1,16 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/format.dart';
+import '../../core/location.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repository.dart';
+import '../../state/rider_tracker.dart';
 import '../shared/live_map.dart';
 import '../shared/order_widgets.dart';
 import 'rider_shell.dart';
@@ -48,11 +52,13 @@ class _RiderActivePageState extends State<RiderActivePage> {
         final trip = context.read<TripController>();
         await repo.updateOrderStatus(o.id, OrderStatus.pickedUp);
         await repo.updateRiderProgress(o.id, 0);
-        trip.start(o.id);
+        // Demo: one phone can't ride the route, so simulate the trip.
+        // Live: the phone's GPS moves the rider on the customer's map.
+        if (repo.isDemo) trip.start(o);
       });
 
   Future<void> _deliver(FoodOrder o) async {
-    if (o.riderProgress < 0.95) {
+    if (tripOf(o).progress < 0.95 && o.riderProgress < 0.95) {
       final ok = await confirmDialog(
         context,
         title: 'Mark as delivered?',
@@ -91,6 +97,9 @@ class _RiderActivePageState extends State<RiderActivePage> {
 
     final pickedUp = o.status == OrderStatus.pickedUp;
     final running = trip.isRunning(o.id);
+    final demo = context.read<AppRepository>().isDemo;
+    final snap = tripOf(o);
+    final arrived = pickedUp && (o.riderProgress >= 1 || (snap.live && snap.arrived));
 
     return Scaffold(
       appBar: AppBar(title: Text('Delivery #${o.id}'), automaticallyImplyLeading: false),
@@ -99,7 +108,7 @@ class _RiderActivePageState extends State<RiderActivePage> {
         children: [
           Stack(
             children: [
-              LiveDeliveryMap(order: o, height: 300),
+              LiveDeliveryMap(order: o, height: 300, riderView: true),
               Positioned(
                 left: 12,
                 top: 12,
@@ -108,8 +117,12 @@ class _RiderActivePageState extends State<RiderActivePage> {
                   decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), boxShadow: kSoftShadow),
                   child: Text(
                     !pickedUp
-                        ? 'Head to pickup'
-                        : o.riderProgress >= 1
+                        ? (snap.toPickupMeters == null
+                            ? 'Head to pickup'
+                            : snap.toPickupMeters! < 100
+                                ? 'At the restaurant'
+                                : '${distanceText(snap.toPickupMeters!)} to pickup')
+                        : arrived
                             ? "You've arrived"
                             : '${etaMinutes(o)} min to drop',
                     style: const TextStyle(fontWeight: FontWeight.w700),
@@ -137,6 +150,7 @@ class _RiderActivePageState extends State<RiderActivePage> {
             ),
           ),
           const SizedBox(height: 14),
+          if (!demo) const _GpsStatus(),
           if (o.payment == PaymentMethod.cod)
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
@@ -174,19 +188,21 @@ class _RiderActivePageState extends State<RiderActivePage> {
             ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: LinearProgressIndicator(
-                value: o.riderProgress,
+                value: snap.progress,
                 minHeight: 10,
                 backgroundColor: AppColors.line,
               ),
             ),
             const SizedBox(height: 6),
             Text(
-              running ? 'Trip in progress… ${(o.riderProgress * 100).round()}%' : 'Trip ${(o.riderProgress * 100).round()}% complete',
+              arrived
+                  ? "You're at the drop location"
+                  : '${distanceText(snap.remainingMeters)} to go · ${(snap.progress * 100).round()}% of the trip done',
               style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
             ),
             const SizedBox(height: 14),
           ],
-          _action(o, running),
+          _action(o, running, demo),
           const SizedBox(height: 14),
           SectionCard(
             title: 'Order items',
@@ -198,7 +214,7 @@ class _RiderActivePageState extends State<RiderActivePage> {
     );
   }
 
-  Widget _action(FoodOrder o, bool running) {
+  Widget _action(FoodOrder o, bool running, bool demo) {
     switch (o.status) {
       case OrderStatus.accepted:
       case OrderStatus.preparing:
@@ -217,10 +233,10 @@ class _RiderActivePageState extends State<RiderActivePage> {
       case OrderStatus.pickedUp:
         return Row(
           children: [
-            if (!running && o.riderProgress < 1) ...[
+            if (demo && !running && o.riderProgress < 1) ...[
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => context.read<TripController>().start(o.id, from: o.riderProgress),
+                  onPressed: () => context.read<TripController>().start(o, from: o.riderProgress),
                   icon: const Icon(Icons.navigation_rounded),
                   label: const Text('Resume trip'),
                 ),
@@ -292,5 +308,54 @@ class _StepTile extends StatelessWidget {
         trailing,
       ],
     );
+  }
+}
+
+/// Live mode: whether this phone is sharing its GPS with the customer.
+class _GpsStatus extends StatelessWidget {
+  const _GpsStatus();
+
+  @override
+  Widget build(BuildContext context) {
+    final tracker = context.watch<RiderTracker>();
+    final Widget child;
+    switch (tracker.state) {
+      case ShareState.error:
+        final e = tracker.error;
+        final settings = e?.canOpenSettings ?? false;
+        child = InfoBanner(
+          icon: Icons.location_off_rounded,
+          color: AppColors.nonVeg,
+          text: "${e?.message ?? 'Location is unavailable.'} The customer can't see you on the map until it works.",
+          action: settings ? 'Settings' : 'Try again',
+          onAction: () async {
+            if (settings) {
+              if (e!.problem == LocationProblem.serviceOff) {
+                await Geolocator.openLocationSettings();
+              } else {
+                await Geolocator.openAppSettings();
+              }
+            }
+            tracker.retry();
+          },
+        );
+      case ShareState.starting:
+      case ShareState.off:
+        child = const InfoBanner(icon: Icons.gps_not_fixed_rounded, text: 'Getting your GPS location…');
+      case ShareState.live:
+        final p = tracker.last;
+        final sent = tracker.lastSentAt;
+        child = InfoBanner(
+          icon: Icons.share_location_rounded,
+          color: AppColors.success,
+          text: [
+            'Sharing your live location with the customer',
+            if (p != null) ' (±${p.accuracy.round()} m)',
+            if (sent != null) ', updated ${clockTime(sent)}',
+            if (kIsWeb) '. Keep this page open while delivering.' else '.',
+          ].join(),
+        );
+    }
+    return Padding(padding: const EdgeInsets.only(bottom: 14), child: child);
   }
 }

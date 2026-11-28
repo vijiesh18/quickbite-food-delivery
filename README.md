@@ -4,9 +4,9 @@ One Flutter app with three roles:
 
 | Role | What they can do |
 |---|---|
-| **Customer** | Browse restaurants & dishes, search and filter, favourites, saved addresses with **"Use my current location" (GPS)**, single-restaurant cart, promo codes, bill breakdown, cash / UPI / card checkout, **live tracking on a real street map** (road route, rider moving along it, distance and time left), order history, reorder, ratings |
-| **Restaurant partner** | Create or claim a restaurant (pickup point from GPS or the typed address), open/close it, live order queue with new-order alerts, accept / reject / prepare / mark ready, menu editor (add, edit, delete, out-of-stock toggle), daily stats |
-| **Delivery partner** | Online/offline toggle, live job board, accept a job, real route map, **Navigate** (opens Google Maps directions to the restaurant, then the customer's exact pin), confirm pickup, live trip progress, mark delivered, cash-to-collect reminders, earnings history |
+| **Customer** | Browse restaurants & dishes, search and filter, favourites, saved addresses with **"Use my current location" (GPS)**, single-restaurant cart, promo codes, bill breakdown, cash / UPI / card checkout, **delivery time worked out from the real distance** (and a 12 km delivery range), **live tracking on a real street map** (road route, the rider's live GPS position, distance and time left), order history, reorder, ratings |
+| **Restaurant partner** | Create or claim a restaurant (pickup point from GPS or the typed address, re-pin it any time from the dashboard), open/close it, live order queue with new-order alerts, accept / reject / prepare / mark ready, menu editor (add, edit, delete, out-of-stock toggle), daily stats |
+| **Delivery partner** | Online/offline toggle, live job board, accept a job, real route map, **shares live GPS with the customer** during the delivery (keeps going while Google Maps is open), **Navigate** (opens Google Maps directions to the restaurant, then the customer's exact pin), confirm pickup, live trip progress, mark delivered, cash-to-collect reminders, earnings history |
 
 The layout follows the [flutter-food-delivery-app-ui](https://github.com/Tarikul711/flutter-food-delivery-app-ui) mock (home, food details, cart, login). The code is new and null-safe, and none of that repo's code or images are reused. The repo has no license.
 
@@ -20,17 +20,26 @@ flutter run -d chrome  # or in the browser
 
 ## Try it
 
-- **Android:** download `QuickBite-v1.0.0.apk` from this repository's **Releases** page and install it (allow "install unknown apps" when asked).
+- **Android:** download the latest `QuickBite-v….apk` from this repository's **Releases** page and install it (allow "install unknown apps" when asked).
 - **Web:** <https://food-delivery-app-48893.web.app>. Add `?demo` to open straight into the demo: <https://food-delivery-app-48893.web.app/?demo>.
 
 One app, two modes:
 
 | Mode | How to open it | What it does |
 |---|---|---|
-| **Demo** (for pitches) | Tap **Try the demo** on the sign-in screen | Sample restaurants and one-tap **Customer / Restaurant / Rider** accounts. Data stays on the device, and a built-in restaurant and rider move each order along by themselves. |
-| **Live** | Sign up or sign in with email | Real accounts on Firebase. Orders sync in real time between the customer, restaurant and rider phones. |
+| **Demo** (for pitches) | Tap **Try the demo** on the sign-in screen | Sample restaurants and one-tap **Customer / Restaurant / Rider** accounts. Data stays on the device, and a built-in restaurant and rider move each order along by themselves (the rider rides the real road route at a speed that matches the distance). The sample restaurants are placed around the customer's delivery address, so the demo works in any city. |
+| **Live** | Sign up or sign in with email | Real accounts on Firebase. Orders sync in real time between the customer, restaurant and rider phones, and the customer follows the rider's **real GPS position**. Restaurants only deliver within 12 km by road. |
 
 Switch any time: **Exit demo** on the sign-in screen, or **Account → Data source**.
+
+### Testing live rider GPS (two phones, or a phone and a laptop)
+
+1. **Restaurant** (laptop browser): sign up as *Restaurant partner*, then claim a sample restaurant or create one. Tap **Update** on the dashboard's pickup bar *at the restaurant* to pin it with GPS (customers more than 12 km away can't order).
+2. **Customer** (another browser profile or phone): sign up as *Customer*, add an address near the restaurant (**Use my current location** or type it) and place an order.
+3. **Restaurant:** accept the order and start preparing.
+4. **Rider** (Android phone with the APK): sign up as *Delivery partner*, allow location, and accept the job. The customer's map now shows the rider with a green **LIVE** tag. Ride (or walk) to the restaurant, **Confirm pickup** once it's marked ready, and head to the customer: the rider glides along the map and the minutes count down from the real distance left.
+
+On Android, sharing continues while the rider uses **Navigate** (Google Maps); a "Sharing your live location" notification shows while it runs, and sharing stops by itself when the order is delivered. On a phone browser, keep the QuickBite page open while delivering.
 
 ### Suggested pitch walkthrough (about 3 minutes)
 
@@ -104,7 +113,8 @@ users/{uid}          name, email, phone, role, restaurantId, favorites[], addres
 restaurants/{id}     name, cuisines, rating, deliveryMinutes, deliveryFee, ownerId (null = unclaimed) …
 foods/{id}           restaurantId, name, price, category, isVeg, isAvailable, isPopular …
 orders/{id}          customerId, restaurantId, restaurantOwnerId, riderId, lines[], bill, address,
-                     payment, status, statusTimes{}, riderProgress (0–1), rating
+                     payment, status, statusTimes{}, distanceKm, prepMinutes, travelMinutes,
+                     riderProgress (0–1), riderLat, riderLng, riderHeading, riderLocAt, rating
 ```
 
 Order lifecycle: `placed → accepted → preparing → ready → pickedUp → delivered` (or `cancelled`).
@@ -134,11 +144,11 @@ tool/make_icons.py          regenerates the launcher icons and favicon (python t
 These parts are simulated or stubbed. Each is isolated, so it can be swapped in on its own:
 
 - **Payments.** UPI and card payments are simulated in `cart_page.dart` (`_PaymentSheet`). Integrate Razorpay or Stripe, and confirm payment on a server (e.g. a Cloud Function) before marking orders paid.
-- **Rider GPS.** The tracking map is real: OpenStreetMap streets, the road route from OSRM, and real restaurant and customer pins. But the rider's position along the route is simulated from `riderProgress` (`TripController`'s timer). For true live tracking, have the rider app publish its `geolocator` position to the order while delivering, and draw that instead.
+- **Rider GPS.** Live mode publishes the rider phone's position to the order (`RiderTracker`: every few seconds while moving, a heartbeat every 20 s), which is roughly 15–20 Firestore writes a minute per active rider. At scale, consider a cheaper channel (Realtime Database) and Android/iOS background-location store review requirements. Demo mode simulates the ride, because one phone can't play customer and rider at once.
 - **Map, address and route services.** They're set in `lib/core/config.dart`: OpenStreetMap tiles, Nominatim address lookup and the public OSRM router. All three are free, need no API key, and suit demos and light use, but their usage policies forbid heavy traffic. Before launch, move to a paid provider (Google Maps Platform, Mapbox or MapTiler) by changing those URLs.
 - **Push notifications.** Add `firebase_messaging` and a Cloud Function that runs on order status changes.
 - **Pricing on the server.** Totals are calculated on the client. Recalculate them in a Cloud Function before you trust them.
-- **Stricter rules.** Any rider can read all orders, anyone can sign up as a restaurant partner or rider (no approval step), and restaurant owners and riders can edit any field of orders they handle. Customers can only cancel an unconfirmed order or rate it. Tighten the rest with Cloud Functions-owned status transitions and an admin approval flow.
+- **Stricter rules.** Any rider can read all orders, anyone can sign up as a restaurant partner or rider (no approval step), and restaurant owners can edit any field of their orders. Riders can only take an unassigned job and then update its pickup/drop-off status, progress and their own location. Customers can only cancel an unconfirmed order or rate it. Tighten the rest with Cloud Functions-owned status transitions and an admin approval flow.
 - **Images.** Dishes show emoji art. `FoodItem.imageUrl` is supported, so add Firebase Storage uploads in the menu editor.
 - **Calling.** Call buttons show the number. Add `url_launcher` to dial it.
 - **App signing.** The release APK is signed with Flutter's debug key, which is fine for testing. Before publishing to Google Play, create an upload keystore and set up `key.properties`, and change the package name (`com.hellofood.food_delivery_app`) if you want your own. That also means registering the new name in Firebase.
@@ -146,6 +156,6 @@ These parts are simulated or stubbed. Each is isolated, so it can be swapped in 
 ## Tests
 
 ```bash
-flutter test      # cart maths, promo rules, order serialisation, seed integrity
+flutter test      # cart maths, promo rules, order serialisation, distance/ETA model, demo area, seed integrity
 flutter analyze
 ```

@@ -55,6 +55,8 @@ class _HomePageState extends State<HomePage> {
     }).toList();
     int open(Restaurant a, Restaurant b) => (b.isOpen ? 1 : 0) - (a.isOpen ? 1 : 0);
     list.sort((a, b) {
+      // Restaurants that deliver here first, then open ones.
+      if (a.tooFar != b.tooFar) return a.tooFar ? 1 : -1;
       final o = open(a, b);
       if (o != 0) return o;
       return switch (_sort) {
@@ -163,8 +165,26 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
         SliverToBoxAdapter(
-          child: SectionHeader(title: '${catalog.restaurants.length} restaurants near you'),
+          child: SectionHeader(
+            title: catalog.deliveryPoint == null
+                ? '${catalog.restaurants.length} restaurants near you'
+                : '${catalog.inRange.length} ${catalog.inRange.length == 1 ? 'restaurant delivers' : 'restaurants deliver'} to you',
+          ),
         ),
+        if (catalog.deliveryPoint != null && catalog.inRange.isEmpty && catalog.restaurants.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+              child: InfoBanner(
+                icon: Icons.wrong_location_rounded,
+                color: AppColors.nonVeg,
+                text: "We don't deliver to ${context.watch<Session>().selectedAddress?.label ?? 'this address'} yet: "
+                    'the nearest restaurant is ${catalog.restaurants.first.distanceLabel} away. Pick another address to order.',
+                action: 'Change',
+                onAction: () => Navigator.of(context).push(slideRoute(const AddressesPage(selectMode: true))),
+              ),
+            ),
+          ),
         SliverToBoxAdapter(
           child: SizedBox(
             height: 40,

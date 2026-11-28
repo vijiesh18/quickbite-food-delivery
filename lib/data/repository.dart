@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../core/geo.dart';
 import 'models.dart';
 
 /// A user-facing error. [message] is safe to show in the UI.
@@ -46,6 +47,13 @@ abstract class AppRepository {
   Future<void> createRestaurant(AppUser owner, Restaurant restaurant);
   Future<void> claimRestaurant(AppUser owner, Restaurant restaurant);
 
+  /// Moves a restaurant's pickup point (and its address text).
+  Future<void> updateRestaurantLocation(String restaurantId, GeoPoint pin, String address);
+
+  /// Called when the customer picks a delivery point. Demo mode uses it to
+  /// place the sample restaurants near the customer; real backends ignore it.
+  Future<void> prepareDeliveryArea(GeoPoint point) async {}
+
   /// Writes the sample restaurants & dishes (Firebase only; demo is pre-seeded).
   Future<void> loadSampleCatalog();
 
@@ -59,6 +67,9 @@ abstract class AppRepository {
   Future<void> updateOrderStatus(String orderId, OrderStatus status);
   Future<void> acceptJob(String orderId, AppUser rider);
   Future<void> updateRiderProgress(String orderId, double progress);
+
+  /// Publishes the rider's GPS position (and, after pickup, trip progress).
+  Future<void> updateRiderLocation(String orderId, GeoPoint at, {double? heading, double? progress});
   Future<void> rateOrder(String orderId, int rating);
 
   // ---- Demo-only knobs (no-ops for real backends) -------------------------
@@ -78,3 +89,7 @@ List<FoodOrder> newestFirst(Iterable<FoodOrder> orders) =>
     orders.toList()..sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
 
 const jobStatuses = {OrderStatus.accepted, OrderStatus.preparing, OrderStatus.ready};
+
+/// How far (0–1) a simulated rider moves along the route each second: longer
+/// trips take longer, so the demo feels like the distance it shows.
+double simulatedTripStep(FoodOrder o) => (1 / (o.tripKm * 9 + 12)).clamp(0.015, 0.06).toDouble();

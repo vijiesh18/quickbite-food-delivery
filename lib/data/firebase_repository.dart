@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_firestore/cloud_firestore.dart' hide GeoPoint;
 import 'package:firebase_auth/firebase_auth.dart';
 
+import '../core/geo.dart';
 import 'models.dart';
 import 'repository.dart';
 import 'seed_data.dart';
@@ -42,12 +44,42 @@ class FirebaseRepository extends AppRepository {
   @override
   Future<void> init() async {}
 
-  /// Per-user listeners are rejected by the security rules the moment that
-  /// user signs out. Those errors are expected, so drop them instead of
-  /// showing them on the sign-in screen.
-  Stream<T> _whileSignedIn<T>(Stream<T> source) {
+  /// Wraps a per-user listener:
+  ///  * After sign-out the security rules reject it. That is expected, so the
+  ///    error is dropped instead of being shown on the sign-in screen.
+  ///  * A permission error while still signed in is usually a race (e.g. the
+  ///    rules ran a moment before a new account's profile was saved), so the
+  ///    listener is opened again a few times before giving up.
+  Stream<T> _whileSignedIn<T>(Stream<T> Function() open) {
     final uid = _auth.currentUser?.uid;
-    return source.handleError((Object _) {}, test: (_) => _auth.currentUser?.uid != uid);
+    StreamSubscription<T>? sub;
+    var retries = 0;
+    late final StreamController<T> out;
+    void listen() {
+      sub = open().listen(
+        (v) {
+          retries = 0;
+          out.add(v);
+        },
+        onError: (Object e, StackTrace st) {
+          if (_auth.currentUser?.uid != uid) return;
+          if (e is FirebaseException && e.code == 'permission-denied' && retries < 5) {
+            retries++;
+            Future<void>.delayed(Duration(milliseconds: 500 * retries), () {
+              if (!out.isClosed && _auth.currentUser?.uid == uid) listen();
+            });
+            return;
+          }
+          out.addError(e, st);
+        },
+      );
+    }
+
+    out = StreamController<T>(
+      onListen: listen,
+      onCancel: () => sub?.cancel(),
+    );
+    return out.stream;
   }
 
   Future<T> _guard<T>(Future<T> Function() run) async {
@@ -86,9 +118,16 @@ class FirebaseRepository extends AppRepository {
             controller.add(null);
             return;
           }
-          docSub = _users.doc(user.uid).snapshots().listen((doc) async {
+          String? shown; // last profile sent to the app, to skip metadata-only events
+          docSub = _users.doc(user.uid).snapshots(includeMetadataChanges: true).listen((doc) async {
             final data = doc.data();
+            // A brand-new profile that is not saved on the server yet: wait,
+            // or the first listeners would be checked against a missing role.
+            if (data != null && shown == null && doc.metadata.hasPendingWrites) return;
             if (data != null) {
+              final key = jsonEncode(data);
+              if (key == shown) return;
+              shown = key;
               controller.add(AppUser.fromMap(doc.id, data));
             } else if (!doc.metadata.isFromCache && !_signingUp) {
               // Signed in but no profile yet (e.g. sign-up was interrupted):
@@ -211,6 +250,10 @@ class FirebaseRepository extends AppRepository {
       });
 
   @override
+  Future<void> updateRestaurantLocation(String restaurantId, GeoPoint pin, String address) =>
+      _guard(() => _restaurants.doc(restaurantId).update({'lat': pin.lat, 'lng': pin.lng, 'address': address}));
+
+  @override
   Future<void> loadSampleCatalog() => _guard(() async {
         final existing = (await _restaurants.get()).docs.map((d) => d.id).toSet();
         final batch = _db.batch();
@@ -243,30 +286,30 @@ class FirebaseRepository extends AppRepository {
       });
 
   @override
-  Stream<FoodOrder?> watchOrder(String id) => _whileSignedIn(_orders.doc(id).snapshots().map((d) {
+  Stream<FoodOrder?> watchOrder(String id) => _whileSignedIn(() => _orders.doc(id).snapshots().map((d) {
         final data = d.data();
         return data == null ? null : FoodOrder.fromMap(d.id, data);
       }));
 
   @override
   Stream<List<FoodOrder>> watchCustomerOrders(String customerId) =>
-      _whileSignedIn(_orders.where('customerId', isEqualTo: customerId).snapshots().map(_orderList));
+      _whileSignedIn(() => _orders.where('customerId', isEqualTo: customerId).snapshots().map(_orderList));
 
   @override
-  Stream<List<FoodOrder>> watchRestaurantOrders(AppUser owner) => _whileSignedIn(_orders
+  Stream<List<FoodOrder>> watchRestaurantOrders(AppUser owner) => _whileSignedIn(() => _orders
       .where('restaurantOwnerId', isEqualTo: owner.id)
       .snapshots()
       .map((s) => _orderList(s).where((o) => o.restaurantId == owner.restaurantId).toList()));
 
   @override
-  Stream<List<FoodOrder>> watchAvailableJobs() => _whileSignedIn(_orders
+  Stream<List<FoodOrder>> watchAvailableJobs() => _whileSignedIn(() => _orders
       .where('status', whereIn: jobStatuses.map((s) => s.name).toList())
       .snapshots()
       .map((s) => _orderList(s).where((o) => o.riderId == null).toList()));
 
   @override
   Stream<List<FoodOrder>> watchRiderOrders(String riderId) =>
-      _whileSignedIn(_orders.where('riderId', isEqualTo: riderId).snapshots().map(_orderList));
+      _whileSignedIn(() => _orders.where('riderId', isEqualTo: riderId).snapshots().map(_orderList));
 
   @override
   Future<void> updateOrderStatus(String orderId, OrderStatus status) => _guard(() async {
@@ -305,6 +348,19 @@ class FirebaseRepository extends AppRepository {
   @override
   Future<void> updateRiderProgress(String orderId, double progress) =>
       _guard(() => _orders.doc(orderId).update({'riderProgress': progress.clamp(0, 1), 'updatedAt': nowMs()}));
+
+  @override
+  Future<void> updateRiderLocation(String orderId, GeoPoint at, {double? heading, double? progress}) {
+    final now = nowMs();
+    return _guard(() => _orders.doc(orderId).update({
+          'riderLat': at.lat,
+          'riderLng': at.lng,
+          'riderHeading': ?heading,
+          'riderLocAt': now,
+          if (progress != null) 'riderProgress': progress.clamp(0, 1),
+          'updatedAt': now,
+        }));
+  }
 
   @override
   Future<void> rateOrder(String orderId, int rating) =>

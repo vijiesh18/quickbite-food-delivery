@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../../core/format.dart';
@@ -7,26 +5,7 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/models.dart';
 
-/// Best-guess minutes until the food reaches the customer.
-int etaMinutes(FoodOrder o) {
-  switch (o.status) {
-    case OrderStatus.placed:
-      return o.prepMinutes + o.travelMinutes + 3;
-    case OrderStatus.accepted:
-      return o.prepMinutes + o.travelMinutes;
-    case OrderStatus.preparing:
-      final started = o.timeOf(OrderStatus.preparing) ?? DateTime.now();
-      final elapsed = DateTime.now().difference(started).inMinutes;
-      return math.max(2, o.prepMinutes - elapsed) + o.travelMinutes;
-    case OrderStatus.ready:
-      return o.travelMinutes + 2;
-    case OrderStatus.pickedUp:
-      return math.max(1, (o.travelMinutes * (1 - o.riderProgress)).ceil());
-    case OrderStatus.delivered:
-    case OrderStatus.cancelled:
-      return 0;
-  }
-}
+export '../../data/trip.dart' show etaMinutes, tripOf, distanceText;
 
 /// Titled white card used to group content on detail screens.
 class SectionCard extends StatelessWidget {

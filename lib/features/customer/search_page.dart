@@ -222,7 +222,7 @@ class _RestaurantRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
         child: Opacity(
-          opacity: r.isOpen ? 1 : 0.5,
+          opacity: r.canOrder ? 1 : 0.5,
           child: Row(
             children: [
               FoodArt(emoji: r.emoji, color: r.colorValue, width: 72, height: 72, radius: 18),
@@ -240,12 +240,14 @@ class _RestaurantRow extends StatelessWidget {
                         const Icon(Icons.star_rounded, size: 15, color: AppColors.star),
                         const SizedBox(width: 2),
                         Text(r.rating.toStringAsFixed(1), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5)),
-                        Text('  •  ${r.etaLabel}  •  ${r.distanceKm.toStringAsFixed(1)} km',
+                        Text('  •  ${r.etaLabel}  •  ${r.distanceLabel}',
                             style: const TextStyle(color: AppColors.body, fontSize: 12.5)),
                       ],
                     ),
                     if (!r.isOpen)
                       const Text('Closed now', style: TextStyle(color: AppColors.nonVeg, fontSize: 12, fontWeight: FontWeight.w600))
+                    else if (r.tooFar)
+                      const Text('Too far to deliver to you', style: TextStyle(color: AppColors.nonVeg, fontSize: 12, fontWeight: FontWeight.w600))
                     else if (r.offer != null)
                       Text(r.offer!, style: const TextStyle(color: AppColors.info, fontSize: 12, fontWeight: FontWeight.w600)),
                   ],

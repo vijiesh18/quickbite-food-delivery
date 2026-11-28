@@ -4,17 +4,18 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/widgets.dart';
 import '../../data/models.dart';
 import '../../data/repository.dart';
+import '../../state/rider_tracker.dart';
 import '../../state/session.dart';
 import '../shared/profile_page.dart';
 import 'rider_active_page.dart';
 import 'rider_earnings_page.dart';
 import 'rider_jobs_page.dart';
 
-/// Drives the rider's position along the route while a trip is running.
-/// In production, replace the timer with real GPS updates (e.g. geolocator)
-/// and write lat/lng instead of a 0–1 progress value.
+/// Demo mode only: moves the rider along the route on a timer (one phone
+/// can't drive the route). Live mode uses the phone's GPS ([RiderTracker]).
 class TripController extends ChangeNotifier {
   TripController(this.repo);
   final AppRepository repo;
@@ -25,12 +26,14 @@ class TripController extends ChangeNotifier {
 
   bool isRunning(String id) => _timer != null && orderId == id;
 
-  void start(String id, {double from = 0}) {
+  void start(FoodOrder order, {double from = 0}) {
     stop();
+    final id = order.id;
+    final step = simulatedTripStep(order);
     orderId = id;
     progress = from;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      progress = math.min(1, progress + 0.035);
+      progress = math.min(1, progress + step);
       repo.updateRiderProgress(id, progress);
       if (progress >= 1) stop();
       notifyListeners();
@@ -64,13 +67,27 @@ class _RiderShellState extends State<RiderShell> {
   List<FoodOrder>? _mine;
   StreamSubscription<List<FoodOrder>>? _sub;
   late final TripController _trip = TripController(context.read<AppRepository>());
+  late final RiderTracker _tracker = RiderTracker(context.read<AppRepository>());
 
   @override
   void initState() {
     super.initState();
     final user = context.read<Session>().user!;
-    _sub = context.read<AppRepository>().watchRiderOrders(user.id).listen((list) {
-      if (mounted) setState(() => _mine = list);
+    final repo = context.read<AppRepository>();
+    _sub = repo.watchRiderOrders(user.id).listen((list) {
+      if (!mounted) return;
+      setState(() => _mine = list);
+      // Live mode: share this phone's GPS for as long as a delivery is active.
+      final active = list.where((o) => o.status.isActive).firstOrNull;
+      if (active != null && !repo.isDemo) {
+        _tracker.track(active);
+      } else {
+        _tracker.stop();
+      }
+    }, onError: (Object e) {
+      if (!mounted) return;
+      setState(() => _mine ??= const []);
+      showSnack(context, 'Could not load your deliveries: $e', error: true);
     });
   }
 
@@ -78,6 +95,7 @@ class _RiderShellState extends State<RiderShell> {
   void dispose() {
     _sub?.cancel();
     _trip.dispose();
+    _tracker.dispose();
     super.dispose();
   }
 
@@ -85,8 +103,11 @@ class _RiderShellState extends State<RiderShell> {
   Widget build(BuildContext context) {
     final mine = _mine;
     final active = mine?.where((o) => o.status.isActive).firstOrNull;
-    return ChangeNotifierProvider.value(
-      value: _trip,
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: _trip),
+        ChangeNotifierProvider.value(value: _tracker),
+      ],
       child: Scaffold(
         body: IndexedStack(
           index: _tab,

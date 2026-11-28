@@ -2,15 +2,22 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/geo.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
+import 'session.dart';
 
 /// Live restaurants and dishes, with the lookups the screens need.
+///
+/// Distance, delivery time and "too far" are worked out from the customer's
+/// selected delivery address, so every screen shows numbers for where the
+/// food is actually going.
 class Catalog extends ChangeNotifier {
-  Catalog(this.repo) {
+  Catalog(this.repo, {this.session}) {
     _restaurantSub = repo.watchRestaurants().listen((list) {
-      restaurants = list..sort((a, b) => a.distanceKm.compareTo(b.distanceKm));
+      _raw = list;
       _restaurantsLoaded = true;
+      _rebuild();
       notifyListeners();
     }, onError: _onError);
     _foodSub = repo.watchFoods().listen((list) {
@@ -18,23 +25,55 @@ class Catalog extends ChangeNotifier {
       _foodsLoaded = true;
       notifyListeners();
     }, onError: _onError);
+    session?.addListener(_onSession);
+    _onSession();
   }
 
   final AppRepository repo;
+  /// Supplies the selected delivery address (customers only).
+  final Session? session;
   late final StreamSubscription<List<Restaurant>> _restaurantSub;
   late final StreamSubscription<List<FoodItem>> _foodSub;
   bool _restaurantsLoaded = false;
   bool _foodsLoaded = false;
   String? error;
 
+  List<Restaurant> _raw = [];
   List<Restaurant> restaurants = [];
   List<FoodItem> foods = [];
 
+  /// Where orders are being delivered (the selected address's pin).
+  GeoPoint? deliveryPoint;
+
   bool get loading => error == null && (!_restaurantsLoaded || !_foodsLoaded);
+
+  /// Restaurants that deliver to the selected address.
+  List<Restaurant> get inRange => restaurants.where((r) => !r.tooFar).toList();
 
   void _onError(Object e) {
     error = e.toString();
     notifyListeners();
+  }
+
+  void _onSession() {
+    final s = session;
+    if (s == null) return;
+    // Only customers order food; partners and riders see stored values.
+    final point = s.user?.role == UserRole.customer ? s.selectedAddress?.pin : null;
+    if (point == deliveryPoint) return;
+    deliveryPoint = point;
+    _rebuild();
+    notifyListeners();
+    if (point != null) repo.prepareDeliveryArea(point);
+  }
+
+  void _rebuild() {
+    final point = deliveryPoint;
+    restaurants = [for (final r in _raw) point == null ? r : r.deliveringTo(point)]
+      ..sort((a, b) {
+        if (a.tooFar != b.tooFar) return a.tooFar ? 1 : -1;
+        return a.distanceKm.compareTo(b.distanceKm);
+      });
   }
 
   Restaurant? restaurant(String id) {
@@ -51,7 +90,7 @@ class Catalog extends ChangeNotifier {
     return null;
   }
 
-  bool isOrderable(FoodItem f) => f.isAvailable && (restaurant(f.restaurantId)?.isOpen ?? false);
+  bool isOrderable(FoodItem f) => f.isAvailable && (restaurant(f.restaurantId)?.canOrder ?? false);
 
   List<FoodItem> menuOf(String restaurantId) =>
       foods.where((f) => f.restaurantId == restaurantId).toList()
@@ -97,6 +136,7 @@ class Catalog extends ChangeNotifier {
 
   @override
   void dispose() {
+    session?.removeListener(_onSession);
     _restaurantSub.cancel();
     _foodSub.cancel();
     super.dispose();

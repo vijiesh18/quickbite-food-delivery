@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/format.dart';
+import '../../core/geo.dart';
+import '../../core/location.dart';
 import '../../core/routes.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -111,7 +113,15 @@ class _CartPageState extends State<CartPage> {
     setState(() => _placing = true);
     try {
       cart.note = _note.text;
-      final id = await repo.placeOrder(cart.buildOrder(user, address));
+      final r = context.read<Catalog>().restaurant(cart.restaurant!.id) ?? cart.restaurant!;
+      // Road distance for an accurate delivery time (estimate if offline).
+      double? km;
+      final from = r.pin, to = address.pin;
+      if (from != null && to != null) {
+        final road = await LocationService.route(from, to).timeout(const Duration(seconds: 6), onTimeout: () => null);
+        if (road != null) km = road.meters / 1000;
+      }
+      final id = await repo.placeOrder(cart.buildOrder(user, address, from: r, tripKm: km));
       cart.clear();
       _note.clear();
       if (widget.standalone) {
@@ -152,7 +162,7 @@ class _CartPageState extends State<CartPage> {
     final r = catalog.restaurant(cart.restaurant!.id) ?? cart.restaurant!;
     final unavailable = cart.lines.where((l) => !catalog.isOrderable(catalog.food(l.item.id) ?? l.item)).toList();
     final address = session.selectedAddress;
-    final blocked = !r.isOpen || unavailable.isNotEmpty;
+    final blocked = !r.isOpen || r.tooFar || unavailable.isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Checkout'), automaticallyImplyLeading: widget.standalone),
@@ -170,7 +180,7 @@ class _CartPageState extends State<CartPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(r.name, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                      Text('Delivery in ${r.etaLabel}', style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
+                      _DeliveryLine(restaurant: r, drop: address),
                     ],
                   ),
                 ),
@@ -185,7 +195,9 @@ class _CartPageState extends State<CartPage> {
               color: AppColors.nonVeg,
               text: !r.isOpen
                   ? '${r.name} just closed. You can place this order once it reopens.'
-                  : '${unavailable.map((l) => l.item.name).join(', ')} ${unavailable.length == 1 ? 'is' : 'are'} out of stock. Remove to continue.',
+                  : r.tooFar
+                      ? "${r.name} doesn't deliver to ${address?.label ?? 'this address'} (${r.distanceLabel} away, the limit is ${DeliveryModel.maxDeliveryKm.round()} km). Choose a closer address below."
+                      : '${unavailable.map((l) => l.item.name).join(', ')} ${unavailable.length == 1 ? 'is' : 'are'} out of stock. Remove to continue.',
             ),
           ],
           const SizedBox(height: 14),
@@ -514,5 +526,65 @@ class _PaymentSheetState extends State<_PaymentSheet> {
         ),
       ),
     );
+  }
+}
+
+/// "Delivery in 25-30 min · 4.3 km", using the real road distance once it is
+/// known (the same figure the order and its tracking map will use).
+class _DeliveryLine extends StatefulWidget {
+  const _DeliveryLine({required this.restaurant, required this.drop});
+  final Restaurant restaurant;
+  final Address? drop;
+
+  @override
+  State<_DeliveryLine> createState() => _DeliveryLineState();
+}
+
+class _DeliveryLineState extends State<_DeliveryLine> {
+  double? _roadKm;
+  String? _for;
+
+  String? get _key {
+    final a = widget.restaurant.pin, b = widget.drop?.pin;
+    return a == null || b == null ? null : '${a.lat},${a.lng}>${b.lat},${b.lng}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_DeliveryLine old) {
+    super.didUpdateWidget(old);
+    if (_key != _for) _load();
+  }
+
+  Future<void> _load() async {
+    final key = _key;
+    _for = key;
+    _roadKm = null;
+    final a = widget.restaurant.pin, b = widget.drop?.pin;
+    if (key == null || a == null || b == null || widget.restaurant.tooFar) return;
+    final road = await LocationService.route(a, b);
+    if (!mounted || _for != key || road == null) return;
+    setState(() => _roadKm = road.meters / 1000);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.restaurant;
+    final km = _roadKm;
+    final String text;
+    if (r.tooFar) {
+      text = '${r.distanceLabel} away · out of delivery range';
+    } else if (km != null) {
+      final minutes = r.prep + DeliveryModel.travelMinutes(km);
+      text = 'Delivery in $minutes-${minutes + 5} min · ${km.toStringAsFixed(1)} km';
+    } else {
+      text = 'Delivery in ${r.etaLabel} · ${r.distanceLabel}';
+    }
+    return Text(text, style: const TextStyle(color: AppColors.muted, fontSize: 12.5));
   }
 }

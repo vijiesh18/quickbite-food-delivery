@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/format.dart';
+import '../../core/geo.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/models.dart';
@@ -158,7 +159,7 @@ class _InfoCard extends StatelessWidget {
               children: [
                 _Fact(icon: Icons.schedule_rounded, value: r.etaLabel, label: 'Delivery'),
                 _divider(),
-                _Fact(icon: Icons.near_me_rounded, value: '${r.distanceKm.toStringAsFixed(1)} km', label: 'Distance'),
+                _Fact(icon: Icons.near_me_rounded, value: r.distanceLabel, label: 'Distance'),
                 _divider(),
                 _Fact(icon: Icons.delivery_dining_rounded, value: money(r.deliveryFee), label: 'Delivery fee'),
               ],
@@ -180,6 +181,13 @@ class _InfoCard extends StatelessWidget {
               icon: Icons.nightlight_round,
               color: AppColors.nonVeg,
               text: 'This restaurant is closed right now. You can browse the menu, but ordering is paused.',
+            ),
+          ] else if (r.tooFar) ...[
+            const SizedBox(height: 12),
+            InfoBanner(
+              icon: Icons.wrong_location_rounded,
+              color: AppColors.nonVeg,
+              text: "This restaurant is ${r.distanceLabel} from your selected address, beyond our ${DeliveryModel.maxDeliveryKm.round()} km delivery range. Choose a closer address to order.",
             ),
           ] else if (r.offer != null) ...[
             const SizedBox(height: 12),

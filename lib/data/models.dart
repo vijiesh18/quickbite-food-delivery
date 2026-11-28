@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../core/geo.dart';
+
 // ---------------------------------------------------------------------------
 // Small, defensive parsers so documents written by older app versions (or by
 // hand in the Firebase console) never crash the app.
@@ -99,6 +101,8 @@ class Address {
   final double? longitude;
 
   bool get hasPin => latitude != null && longitude != null;
+
+  GeoPoint? get pin => hasPin ? (lat: latitude!, lng: longitude!) : null;
 
   Address withPin(double lat, double lng) =>
       Address(id: id, label: label, line1: line1, line2: line2, instructions: instructions, latitude: lat, longitude: lng);
@@ -231,6 +235,8 @@ class Restaurant {
     this.offer,
     this.latitude,
     this.longitude,
+    this.prepMinutes = 0,
+    this.tooFar = false,
   });
 
   final String id;
@@ -254,31 +260,72 @@ class Restaurant {
   final double? latitude;
   final double? longitude;
 
+  /// Kitchen time for a typical order (0 = derive from [deliveryMinutes]).
+  final int prepMinutes;
+
+  /// Set by the catalog when the selected delivery address is out of range.
+  /// Not stored.
+  final bool tooFar;
+
   bool get hasPin => latitude != null && longitude != null;
+  GeoPoint? get pin => hasPin ? (lat: latitude!, lng: longitude!) : null;
+
+  /// Whether a customer can order from here right now.
+  bool get canOrder => isOpen && !tooFar;
+
+  /// Kitchen time in minutes.
+  int get prep => prepMinutes > 0 ? prepMinutes : (deliveryMinutes * 0.55).round().clamp(10, 25);
 
   Color get colorValue => Color(color);
   String get cuisineLine => cuisines.join(' • ');
   String get etaLabel => '$deliveryMinutes-${deliveryMinutes + 5} min';
+  String get distanceLabel => '${distanceKm.toStringAsFixed(1)} km';
 
-  Restaurant copyWith({bool? isOpen, String? ownerId, double? latitude, double? longitude}) => Restaurant(
+  /// Distance, delivery time and range for delivering to [drop].
+  Restaurant deliveringTo(GeoPoint drop) {
+    final here = pin;
+    if (here == null) return this;
+    final km = DeliveryModel.roadKm(here, drop);
+    return copyWith(
+      distanceKm: (km * 10).round() / 10,
+      deliveryMinutes: prep + DeliveryModel.travelMinutes(km),
+      prepMinutes: prep,
+      tooFar: km > DeliveryModel.maxDeliveryKm,
+    );
+  }
+
+  Restaurant copyWith({
+    bool? isOpen,
+    String? ownerId,
+    double? latitude,
+    double? longitude,
+    String? address,
+    double? distanceKm,
+    int? deliveryMinutes,
+    int? prepMinutes,
+    bool? tooFar,
+  }) =>
+      Restaurant(
         id: id,
         name: name,
         tagline: tagline,
         cuisines: cuisines,
         rating: rating,
         ratingCount: ratingCount,
-        deliveryMinutes: deliveryMinutes,
+        deliveryMinutes: deliveryMinutes ?? this.deliveryMinutes,
         deliveryFee: deliveryFee,
-        distanceKm: distanceKm,
+        distanceKm: distanceKm ?? this.distanceKm,
         emoji: emoji,
         color: color,
         isOpen: isOpen ?? this.isOpen,
         isPureVeg: isPureVeg,
         ownerId: ownerId ?? this.ownerId,
-        address: address,
+        address: address ?? this.address,
         offer: offer,
         latitude: latitude ?? this.latitude,
         longitude: longitude ?? this.longitude,
+        prepMinutes: prepMinutes ?? this.prepMinutes,
+        tooFar: tooFar ?? this.tooFar,
       );
 
   Map<String, dynamic> toMap() => {
@@ -299,6 +346,7 @@ class Restaurant {
         'offer': offer,
         if (hasPin) 'lat': latitude,
         if (hasPin) 'lng': longitude,
+        if (prepMinutes > 0) 'prepMinutes': prepMinutes,
       };
 
   factory Restaurant.fromMap(String id, Map<String, dynamic> m) => Restaurant(
@@ -320,6 +368,7 @@ class Restaurant {
         offer: _sn(m['offer']),
         latitude: _dn(m['lat']),
         longitude: _dn(m['lng']),
+        prepMinutes: _i(m['prepMinutes']),
       );
 }
 
@@ -601,6 +650,11 @@ class FoodOrder {
     this.rating,
     this.prepMinutes = 15,
     this.travelMinutes = 15,
+    this.distanceKm = 0,
+    this.riderLat,
+    this.riderLng,
+    this.riderHeading,
+    this.riderLocAtMs,
   });
 
   final String id;
@@ -639,6 +693,39 @@ class FoodOrder {
   final int prepMinutes;
   final int travelMinutes;
 
+  /// Road distance from the restaurant to the customer, worked out at checkout.
+  final double distanceKm;
+
+  /// The rider's last GPS position (live mode), its heading and when it was sent.
+  final double? riderLat;
+  final double? riderLng;
+  final double? riderHeading;
+  final int? riderLocAtMs;
+
+  GeoPoint? get restaurantPin =>
+      restaurantLat != null && restaurantLng != null ? (lat: restaurantLat!, lng: restaurantLng!) : null;
+  GeoPoint? get dropPin => address.pin;
+  GeoPoint? get riderPin => riderLat != null && riderLng != null ? (lat: riderLat!, lng: riderLng!) : null;
+
+  /// How old the rider's last GPS position is (null if never shared).
+  Duration? get riderLocAge => riderLocAtMs == null || riderPin == null
+      ? null
+      : DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(riderLocAtMs!));
+
+  /// The rider is sharing GPS right now (an update within the last 2 minutes).
+  bool get hasLiveRider {
+    final age = riderLocAge;
+    return age != null && age < const Duration(minutes: 2) && riderId != null && status.isActive;
+  }
+
+  /// Road distance of the trip in km: from checkout, else estimated.
+  double get tripKm {
+    if (distanceKm > 0) return distanceKm;
+    final a = restaurantPin, b = dropPin;
+    if (a != null && b != null) return DeliveryModel.roadKm(a, b);
+    return math.max(0.5, (travelMinutes - DeliveryModel.handoverMinutes) / 60 * DeliveryModel.kmPerHour);
+  }
+
   DateTime get createdAt => DateTime.fromMillisecondsSinceEpoch(createdAtMs);
   int get itemCount => lines.fold(0, (sum, l) => sum + l.qty);
   Color get restaurantColorValue => Color(restaurantColor);
@@ -664,6 +751,10 @@ class FoodOrder {
     double? riderProgress,
     int? rating,
     Map<String, int>? statusTimes,
+    double? riderLat,
+    double? riderLng,
+    double? riderHeading,
+    int? riderLocAtMs,
   }) =>
       FoodOrder(
         id: id,
@@ -699,6 +790,11 @@ class FoodOrder {
         rating: rating ?? this.rating,
         prepMinutes: prepMinutes,
         travelMinutes: travelMinutes,
+        distanceKm: distanceKm,
+        riderLat: riderLat ?? this.riderLat,
+        riderLng: riderLng ?? this.riderLng,
+        riderHeading: riderHeading ?? this.riderHeading,
+        riderLocAtMs: riderLocAtMs ?? this.riderLocAtMs,
       );
 
   /// Returns a copy moved to [next], stamping the time of the change.
@@ -742,6 +838,11 @@ class FoodOrder {
         'rating': rating,
         'prepMinutes': prepMinutes,
         'travelMinutes': travelMinutes,
+        'distanceKm': distanceKm,
+        'riderLat': riderLat,
+        'riderLng': riderLng,
+        'riderHeading': riderHeading,
+        'riderLocAt': riderLocAtMs,
       };
 
   factory FoodOrder.fromMap(String id, Map<String, dynamic> m) => FoodOrder(
@@ -778,6 +879,11 @@ class FoodOrder {
         rating: m['rating'] is num ? (m['rating'] as num).toInt() : null,
         prepMinutes: _i(m['prepMinutes'], 15),
         travelMinutes: _i(m['travelMinutes'], 15),
+        distanceKm: _d(m['distanceKm']),
+        riderLat: _dn(m['riderLat']),
+        riderLng: _dn(m['riderLng']),
+        riderHeading: _dn(m['riderHeading']),
+        riderLocAtMs: m['riderLocAt'] is num ? (m['riderLocAt'] as num).toInt() : null,
       );
 }
 
