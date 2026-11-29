@@ -39,6 +39,8 @@ Future<void> main() async {
   // A group-order invite link: `?group=K7QM2D`.
   final group = kIsWeb ? Uri.base.queryParameters['group'] : null;
   if (group != null && RegExp(r'^[A-Za-z0-9]{6}$').hasMatch(group)) pendingGroupCode = group.toUpperCase();
+  // A cart sent by the WhatsApp ordering bot.
+  if (kIsWeb) pendingCartLink = Uri.base.queryParameters['cart'];
 
   runApp(AppHost(prefs: prefs, liveAvailable: liveAvailable, startInDemo: demoLink));
 }

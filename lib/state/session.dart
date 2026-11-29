@@ -85,6 +85,17 @@ class Session extends ChangeNotifier {
     await repo.saveProfile(next);
   }
 
+  /// Allergies to avoid and nutrition goals (customers).
+  Future<void> savePreferences({List<String>? allergies, int? mealCalorieGoal, int? weeklyProteinGoal}) async {
+    final u = user;
+    if (u == null) return;
+    await _update(u.copyWith(
+      allergies: allergies,
+      mealCalorieGoal: mealCalorieGoal,
+      weeklyProteinGoal: weeklyProteinGoal,
+    ));
+  }
+
   Future<void> toggleFavorite(String foodId) async {
     final u = user;
     if (u == null) return;

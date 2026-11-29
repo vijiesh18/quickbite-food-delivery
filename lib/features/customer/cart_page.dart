@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/config.dart';
 import '../../core/format.dart';
 import '../../core/geo.dart';
 import '../../core/location.dart';
@@ -207,6 +208,7 @@ class _CartPageState extends State<CartPage> {
             child: Column(
               children: [
                 for (final line in cart.lines) _CartLineTile(line: line, available: !unavailable.contains(line)),
+                _MealFacts(cart: cart, user: session.user),
                 const SizedBox(height: 4),
                 TextField(
                   controller: _note,
@@ -275,11 +277,40 @@ class _CartPageState extends State<CartPage> {
                   ),
           ),
           SectionCard(
+            title: 'Delivery',
+            child: Column(
+              children: [
+                _SpeedOption(
+                  selected: !cart.eco,
+                  emoji: '⚡',
+                  title: 'Standard',
+                  subtitle: 'Straight to you',
+                  price: cart.freeDelivery ? 'FREE' : money(cart.baseDeliveryFee),
+                  onTap: () => cart.setEco(false),
+                ),
+                const SizedBox(height: 8),
+                _SpeedOption(
+                  selected: cart.eco,
+                  emoji: '🌿',
+                  title: 'Eco delivery',
+                  subtitle: 'Your rider may bring a neighbour\'s order on the same trip. Up to ${AppConfig.ecoExtraMinutes} min more, fewer trips on the road.',
+                  price: cart.freeDelivery
+                      ? 'FREE'
+                      : cart.baseDeliveryFee <= AppConfig.ecoSaving
+                          ? 'FREE'
+                          : money(cart.baseDeliveryFee - AppConfig.ecoSaving),
+                  badge: cart.freeDelivery || cart.baseDeliveryFee <= 0 ? null : 'Save ${money(cart.baseDeliveryFee < AppConfig.ecoSaving ? cart.baseDeliveryFee : AppConfig.ecoSaving)}',
+                  onTap: () => cart.setEco(true),
+                ),
+              ],
+            ),
+          ),
+          SectionCard(
             title: 'Bill details',
             child: BillDetails(
               subtotal: cart.subtotal,
               deliveryFee: cart.deliveryFee,
-              waivedDeliveryFee: cart.freeDelivery ? cart.baseDeliveryFee : null,
+              waivedDeliveryFee: cart.freeDelivery || cart.ecoSaving > 0 ? cart.baseDeliveryFee : null,
               platformFee: cart.platformFee,
               taxes: cart.taxes,
               discount: cart.discount,
@@ -586,5 +617,130 @@ class _DeliveryLineState extends State<_DeliveryLine> {
       text = 'Delivery in ${r.etaLabel} · ${r.distanceLabel}';
     }
     return Text(text, style: const TextStyle(color: AppColors.muted, fontSize: 12.5));
+  }
+}
+
+
+/// Calories and protein of the cart, against the customer's meal goal, plus
+/// a warning for dishes that seem to contain something they avoid.
+class _MealFacts extends StatelessWidget {
+  const _MealFacts({required this.cart, required this.user});
+  final CartController cart;
+  final AppUser? user;
+
+  @override
+  Widget build(BuildContext context) {
+    final cal = cart.calories;
+    final goal = user?.mealCalorieGoal ?? 0;
+    final people = cart.lines.isEmpty ? 1 : cart.lines.map((l) => l.qty).reduce((a, b) => a > b ? a : b);
+    final perPerson = (cal / people).round();
+    final flagged = <String>[];
+    for (final l in cart.lines) {
+      final hits = allergensIn(l.item, user?.allergies ?? const []);
+      if (hits.isNotEmpty) flagged.add('${l.item.name} (${hits.map((a) => a.label.toLowerCase()).join(', ')})');
+    }
+    if (cal == 0 && flagged.isEmpty) return const SizedBox.shrink();
+    final over = goal > 0 && perPerson > goal;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (cal > 0)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: (over ? AppColors.accent : AppColors.success).withValues(alpha: 0.09),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                [
+                  '🔥 $cal kcal · ${cart.protein} g protein',
+                  if (people > 1) ' (about $perPerson kcal each for $people)',
+                  if (goal > 0) over ? ' · ${perPerson - goal} kcal over your $goal kcal meal goal' : ' · fits your $goal kcal meal goal',
+                ].join(),
+                style: TextStyle(color: over ? AppColors.accent : AppColors.success, fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          if (flagged.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(color: AppColors.nonVeg.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12)),
+              child: Text(
+                '⚠️ May contain what you avoid: ${flagged.join('; ')}. Check with the restaurant in the cooking note.',
+                style: const TextStyle(color: AppColors.nonVeg, fontSize: 12.5, height: 1.35),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SpeedOption extends StatelessWidget {
+  const _SpeedOption({
+    required this.selected,
+    required this.emoji,
+    required this.title,
+    required this.subtitle,
+    required this.price,
+    required this.onTap,
+    this.badge,
+  });
+  final bool selected;
+  final String emoji;
+  final String title;
+  final String subtitle;
+  final String price;
+  final String? badge;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: selected ? AppColors.primary : AppColors.line, width: selected ? 1.6 : 1),
+          color: selected ? AppColors.primary.withValues(alpha: 0.04) : null,
+        ),
+        child: Row(
+          children: [
+            Text(emoji, style: const TextStyle(fontSize: 22)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      if (badge != null) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(color: AppColors.success.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+                          child: Text(badge!, style: const TextStyle(color: AppColors.success, fontSize: 11, fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ],
+                  ),
+                  Text(subtitle, style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.3)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(price, style: const TextStyle(fontWeight: FontWeight.w700)),
+            Icon(selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                color: selected ? AppColors.primary : AppColors.line),
+          ],
+        ),
+      ),
+    );
   }
 }

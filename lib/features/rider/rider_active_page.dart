@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/batching.dart';
 import '../../core/format.dart';
 import '../../core/location.dart';
 import '../../core/theme.dart';
@@ -19,8 +20,10 @@ import '../shared/order_widgets.dart';
 import 'rider_shell.dart';
 
 class RiderActivePage extends StatefulWidget {
-  const RiderActivePage({super.key, required this.order, required this.loading, required this.onFindJobs});
-  final FoodOrder? order;
+  const RiderActivePage({super.key, required this.orders, required this.loading, required this.onFindJobs});
+
+  /// The rider's active trip, oldest job first (several when batched).
+  final List<FoodOrder> orders;
   final bool loading;
   final VoidCallback onFindJobs;
 
@@ -30,6 +33,9 @@ class RiderActivePage extends StatefulWidget {
 
 class _RiderActivePageState extends State<RiderActivePage> {
   bool _busy = false;
+
+  /// The order shown below the trip plan (a batched trip has several).
+  String? _selectedId;
 
   Future<void> _run(Future<void> Function() action) async {
     setState(() => _busy = true);
@@ -113,19 +119,22 @@ class _RiderActivePageState extends State<RiderActivePage> {
     if (!mounted) return;
     final trip = context.read<TripController>();
     await _run(() async {
-      trip.stop();
+      trip.stop(o.id);
       await context.read<AppRepository>().completeHandover(o.id, handover: how, photo: photo);
     });
     if (mounted) {
+      setState(() => _selectedId = null); // on to the next stop
       showSnack(context, '🎉 Delivered! ${money(o.riderPayout)} added to your earnings.');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final o = widget.order;
+    final orders = widget.orders;
     final trip = context.watch<TripController>();
     if (widget.loading) return const Center(child: CircularProgressIndicator());
+    final plan = Batching.plan(orders);
+    final o = orders.where((x) => x.id == _selectedId).firstOrNull ?? plan.firstOrNull?.order ?? orders.firstOrNull;
     if (o == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Active delivery'), automaticallyImplyLeading: false),
@@ -146,10 +155,14 @@ class _RiderActivePageState extends State<RiderActivePage> {
     final arrived = pickedUp && (o.riderProgress >= 1 || (snap.live && snap.arrived));
 
     return Scaffold(
-      appBar: AppBar(title: Text('Delivery #${o.id}'), automaticallyImplyLeading: false),
+      appBar: AppBar(
+        title: Text(orders.length > 1 ? 'Eco trip · ${orders.length} orders' : 'Delivery #${o.id}'),
+        automaticallyImplyLeading: false,
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: [
+          if (orders.length > 1) _TripPlan(plan: plan, selected: o.id, onSelect: (id) => setState(() => _selectedId = id)),
           Stack(
             children: [
               LiveDeliveryMap(order: o, height: 300, riderView: true),
@@ -413,5 +426,79 @@ class _GpsStatus extends StatelessWidget {
         );
     }
     return Padding(padding: const EdgeInsets.only(bottom: 14), child: child);
+  }
+}
+
+
+/// Batched trip: every stop in the best order. Tap one to see that order.
+class _TripPlan extends StatelessWidget {
+  const _TripPlan({required this.plan, required this.selected, required this.onSelect});
+  final List<TripStop> plan;
+  final String selected;
+  final ValueChanged<String> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final km = Batching.tripKm(plan);
+    final payout = {for (final s in plan) s.order.id: s.order.riderPayout}.values.fold<double>(0, (a, b) => a + b);
+    return AppCard(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text('🌿', style: TextStyle(fontSize: 20)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                    plan.any((s) => s.pickup)
+                        ? '${plan.length} stops · about ${km.toStringAsFixed(1)} km'
+                        : '${plural(plan.length, 'drop')} left',
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              ),
+              Text(money(payout), style: const TextStyle(color: AppColors.success, fontWeight: FontWeight.w800, fontSize: 16)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (var i = 0; i < plan.length; i++)
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => onSelect(plan[i].order.id),
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: plan[i].order.id == selected ? AppColors.primary.withValues(alpha: 0.07) : AppColors.field,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 12,
+                      backgroundColor: plan[i].pickup ? AppColors.primary : AppColors.success,
+                      child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                    ),
+                    const SizedBox(width: 10),
+                    Icon(plan[i].pickup ? Icons.storefront_rounded : Icons.home_rounded, size: 18, color: AppColors.muted),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        plan[i].pickup
+                            ? 'Pick up at ${plan[i].order.restaurantName}'
+                            : 'Drop to ${plan[i].order.customerName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                      ),
+                    ),
+                    Text('#${plan[i].order.id}', style: const TextStyle(color: AppColors.muted, fontSize: 11)),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }

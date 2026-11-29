@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../core/assistant.dart';
+import '../../core/taste.dart';
+import '../../data/models.dart';
+import '../../data/repository.dart';
+import '../../state/session.dart';
 import '../../core/format.dart';
 import '../../core/routes.dart';
 import '../../core/theme.dart';
@@ -51,19 +57,45 @@ class _AssistantPageState extends State<AssistantPage> {
   String _locale = 'en_IN';
 
   static const _starters = [
+    'My usual, please 🔁',
     'Spicy veg dinner under ₹300 🌶️',
     'Healthy lunch for 2',
     'Something sweet 🍰',
     'എരിവുള്ള ബിരിയാണി വേണം',
+    'എന്റെ പതിവ് ഓർഡർ',
     'कुछ हल्का और जल्दी',
   ];
 
   @override
   void dispose() {
     _speech.stop();
+    _ordersSub?.cancel();
     _text.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// The customer's past orders, for "my usual" and their favourites.
+  List<FoodOrder> _orders = const [];
+  StreamSubscription<List<FoodOrder>>? _ordersSub;
+
+  @override
+  void initState() {
+    super.initState();
+    final user = context.read<Session>().user;
+    if (user != null) {
+      _ordersSub = context.read<AppRepository>().watchCustomerOrders(user.id).listen(
+            (list) => _orders = list,
+            onError: (Object e) => debugPrint('Order history unavailable: $e'),
+          );
+    }
+  }
+
+  AssistantMemory? _memory() {
+    final user = context.read<Session>().user;
+    if (user == null) return null;
+    final now = DateTime.now();
+    return AssistantMemory(user: user, taste: TasteProfile.from(_orders, user.id, now: now), now: now);
   }
 
   List<MenuEntry> _menu() {
@@ -87,7 +119,7 @@ class _AssistantPageState extends State<AssistantPage> {
       _text.clear();
     });
     _toBottom();
-    final reply = await FoodAssistant.ask(message: q, history: history, menu: _menu());
+    final reply = await FoodAssistant.ask(message: q, history: history, menu: _menu(), memory: _memory());
     if (!mounted) return;
     setState(() {
       _entries.add(_Entry.ai(reply));

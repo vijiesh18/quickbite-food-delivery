@@ -19,6 +19,15 @@ One Flutter app with three roles:
 | **Delivery chat** 💬 | Customer and rider chat with one-tap quick replies ("Leave it at the door", "I've arrived"). |
 | **Demand heatmap** 🔥 | Riders see where orders are coming from right now, so they wait near the next job. |
 
+### New in v2.1
+
+| Feature | What it does |
+|---|---|
+| **AI that remembers you** 🧠 | QuickBite learns from your orders: your usual order for each meal (breakfast, lunch, snacks, dinner), favourite dishes and restaurants. Home shows **"Your usual breakfast?"** with one-tap reorder at today's prices, and QuickBite AI understands "my usual", "the same as last time", "എന്റെ പതിവ് ഓർഡർ" or "हमेशा वाला", by voice too. Set ingredients you avoid (nuts, dairy, gluten, egg, seafood, soy) and the AI never suggests dishes that mention them; menus and checkout warn you. |
+| **Eco delivery (batched)** 🌿 | At checkout, pick **Eco delivery**: ₹15 off delivery for up to 8 minutes more. A rider can carry up to 3 eco orders on one trip when the restaurants are within 2.5 km of each other and the detour is under 4 km. Riders see **"On your way · +3 min"** and **Add to your trip** on matching jobs, and a stop-by-stop trip plan with the drops in the shortest order. |
+| **Order on WhatsApp** 💬 | Customers chat with the QuickBite bot in any language and share their location once. Claude picks dishes from restaurants that deliver there and replies with a one-tap link that opens the app with the cart filled. The customer signs in, checks the address and pays in the app. |
+| **Nutrition tracker** 🥗 | Calories and protein for every dish, cart and order. **Account → Nutrition, goals & allergies** shows this week's meals as a chart, a per-meal calorie goal and a weekly protein goal. Dishes and the cart show whether they fit, and QuickBite AI keeps to the goal. |
+
 The layout follows the [flutter-food-delivery-app-ui](https://github.com/Tarikul711/flutter-food-delivery-app-ui) mock (home, food details, cart, login). The code is new and null-safe, and none of that repo's code or images are reused. The repo has no license.
 
 ## Run it (no setup needed)
@@ -56,6 +65,28 @@ npx wrangler deploy                         # prints https://quickbite-assistant
 ```
 
 Then build the app with `--dart-define=ASSISTANT_URL=https://quickbite-assistant.<you>.workers.dev` (or set the default in `lib/core/config.dart`). Without it, the assistant runs on the phone.
+
+The app also sends a short taste profile with each question (favourite dishes, usual order, veg share, ingredients to avoid, meal calorie goal), worked out on the phone from the customer's own orders.
+
+### Turning on WhatsApp ordering
+
+The same Worker answers WhatsApp at `/whatsapp`. You need a Meta developer account with a WhatsApp Business app (Meta's free test number works to start).
+
+1. In the Meta app dashboard, open **WhatsApp → API Setup**. Note the phone number, and create a permanent access token (a system user token with `whatsapp_business_messaging`).
+2. Store the three secrets in the Worker (each command asks for the value; it is never shown):
+
+   ```powershell
+   cd server/assistant-worker
+   npx wrangler secret put WHATSAPP_TOKEN          # the access token
+   npx wrangler secret put WHATSAPP_APP_SECRET     # App settings → Basic → App secret
+   npx wrangler secret put WHATSAPP_VERIFY_TOKEN   # any long random text you choose
+   npx wrangler deploy
+   ```
+
+3. In **WhatsApp → Configuration → Webhook**, set the callback URL to `https://quickbite-assistant.<you>.workers.dev/whatsapp`, enter the same verify token, and subscribe to **messages**.
+4. Build the app with `--dart-define=WHATSAPP_NUMBER=<number with country code, digits only>` to show **Order on WhatsApp** on Home.
+
+The bot reads the public catalog (restaurants and dishes) from Firestore, never places orders or takes payment itself, and checks Meta's signature on every webhook call. For 30 days it keeps each customer's last shared location and last few messages in Workers KV, stored under a hash of their number. It can't understand voice notes yet; it asks the customer to type instead.
 
 ### Testing live rider GPS (two phones, or a phone and a laptop)
 
@@ -134,14 +165,16 @@ The emulators use the same `firestore.rules`, and their data is thrown away when
 ### Firestore data model
 
 ```
-users/{uid}          name, email, phone, role, restaurantId, favorites[], addresses[]
+users/{uid}          name, email, phone, role, restaurantId, favorites[], addresses[],
+                     allergies[], mealCalorieGoal, weeklyProteinGoal
 restaurants/{id}     name, cuisines, rating, deliveryMinutes, deliveryFee, ownerId (null = unclaimed) …
-foods/{id}           restaurantId, name, price, category, isVeg, isAvailable, isPopular …
+foods/{id}           restaurantId, name, price, category, isVeg, isAvailable, isPopular, calories, protein …
 orders/{id}          customerId, memberIds[], restaurantId, restaurantOwnerId, riderId, lines[], bill, address,
                      payment, status, statusTimes{}, distanceKm, prepMinutes, travelMinutes,
                      riderProgress (0–1), riderLat, riderLng, riderHeading, riderLocAt, rating,
                      fulfilment (delivery|pickup), handoverCode, handover, proofPhoto,
-                     groupId, splits[], dealId, pickupUntil
+                     groupId, splits[], dealId, pickupUntil, eco (batched delivery);
+                     each line keeps calories and protein
 orders/{id}/messages customer <-> rider chat (fromId, fromRole, text, at)
 groups/{code}        shared group cart: hostId, members{}, items[], paid{}, hostUpi, status, orderId
 deals/{id}           surplus deals: restaurantId, title, price, originalPrice, qtyLeft, pickupFrom/Until
@@ -177,6 +210,8 @@ These parts are simulated or stubbed. Each is isolated, so it can be swapped in 
 - **Rider GPS.** Live mode publishes the rider phone's position to the order (`RiderTracker`: every few seconds while moving, a heartbeat every 20 s), which is roughly 15–20 Firestore writes a minute per active rider. At scale, consider a cheaper channel (Realtime Database) and Android/iOS background-location store review requirements. Demo mode simulates the ride, because one phone can't play customer and rider at once.
 - **Map, address and route services.** They're set in `lib/core/config.dart`: OpenStreetMap tiles, Nominatim address lookup and the public OSRM router. All three are free, need no API key, and suit demos and light use, but their usage policies forbid heavy traffic. Before launch, move to a paid provider (Google Maps Platform, Mapbox or MapTiler) by changing those URLs.
 - **AI server.** The Worker trusts any caller from an allowed origin, limited to 20 requests a minute per IP. For a public launch, also verify the caller (Firebase App Check or ID tokens) and set a monthly spend limit in the Claude Console.
+- **Allergy matching** reads dish names and descriptions, so it is a hint, not a guarantee. For real allergen data, add an ingredients/allergens field to the menu editor and let restaurants fill it in.
+- **Batching on the server.** The "fits the trip" check runs in the rider's app. At scale, offer batched jobs from a dispatcher (Cloud Function) instead.
 - **Handover codes and splits on the server.** Codes are checked in the app and group shares are computed on the host's phone; a Cloud Function should verify both before you rely on them for payouts.
 - **Push notifications.** Add `firebase_messaging` and a Cloud Function that runs on order status changes.
 - **Pricing on the server.** Totals are calculated on the client. Recalculate them in a Cloud Function before you trust them.
@@ -188,6 +223,7 @@ These parts are simulated or stubbed. Each is isolated, so it can be swapped in 
 ## Tests
 
 ```bash
-flutter test      # cart maths, promo rules, order serialisation, distance/ETA model, demo area, seed integrity
+flutter test      # cart maths, promo rules, order serialisation, distance/ETA model, demo area, seed integrity,
+                  # batching rules, taste profile, nutrition, allergies, WhatsApp cart links
 flutter analyze
 ```

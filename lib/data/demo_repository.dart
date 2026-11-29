@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/batching.dart';
 import '../core/geo.dart';
 import '../core/location.dart';
 import 'models.dart';
@@ -38,6 +39,7 @@ class DemoRepository extends AppRepository {
   static const _kSession = 'qb_demo_session';
   static const _kSim = 'qb_demo_simulate';
   static const _kOwnerPins = 'qb_demo_owner_pins';
+  static const _kHistory = 'qb_demo_history_v1';
 
   /// Restaurants whose partner pinned the pickup point by hand; the demo
   /// never moves those.
@@ -127,6 +129,8 @@ class DemoRepository extends AppRepository {
           return SurplusDeal.fromMap(map['id'] as String, map);
         }));
       _addMissingPins();
+      _addMissingNutrition();
+      _addHistoryOnce();
       _refreshSampleDeals();
     } catch (_) {
       _seed();
@@ -150,6 +154,29 @@ class DemoRepository extends AppRepository {
       }
     }
     if (changed) _save();
+  }
+
+  /// Demo data saved before v2.1 has no protein figures: copy them from the seed.
+  void _addMissingNutrition() {
+    final seeded = {for (final f in seedFoods()) f.id: f};
+    var changed = false;
+    for (var i = 0; i < _foods.length; i++) {
+      final seed = seeded[_foods[i].id];
+      if (_foods[i].protein == 0 && seed != null && seed.protein > 0) {
+        _foods[i] = _foods[i].copyWith(protein: seed.protein, calories: _foods[i].calories == 0 ? seed.calories : null);
+        changed = true;
+      }
+    }
+    if (changed) _save();
+  }
+
+  /// Adds the demo customer's past orders once (older demo data has none).
+  void _addHistoryOnce() {
+    if (_prefs.getBool(_kHistory) ?? false) return;
+    _prefs.setBool(_kHistory, true);
+    final have = _orders.map((o) => o.id).toSet();
+    _orders.addAll(seedHistory().where((o) => !have.contains(o.id)));
+    _save();
   }
 
   /// Demo data saved by older versions has no map pins: copy them from the seed.
@@ -198,7 +225,10 @@ class DemoRepository extends AppRepository {
     _foods
       ..clear()
       ..addAll(seedFoods());
-    _orders.clear();
+    _orders
+      ..clear()
+      ..addAll(seedHistory());
+    _prefs.setBool(_kHistory, true);
     _messages.clear();
     _groups.clear();
     _deals
@@ -540,12 +570,17 @@ class DemoRepository extends AppRepository {
   @override
   Future<void> acceptJob(String orderId, AppUser rider) async {
     await _latency();
-    final busy = _orders.any((o) => o.riderId == rider.id && o.status.isActive);
-    if (busy) throw const AppException('Finish your current delivery before accepting another.');
     final i = _orderIndex(orderId);
     final o = _orders[i];
     if (o.riderId != null) throw const AppException('Another rider already took this order.');
     if (!jobStatuses.contains(o.status)) throw const AppException('This order is no longer available.');
+    final active = _orders.where((x) => x.riderId == rider.id && x.status.isActive).toList();
+    final fit = Batching.fit(active, o);
+    if (!fit.ok) {
+      throw AppException(active.length == 1 && !o.eco
+          ? 'Finish your current delivery before accepting another.'
+          : "Can't add this order to your trip: ${fit.reason}.");
+    }
     _orders[i] = o.copyWith(riderId: rider.id, riderName: rider.name, riderPhone: rider.phone);
     _emit();
   }

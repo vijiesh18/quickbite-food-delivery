@@ -3,12 +3,14 @@ import 'package:provider/provider.dart';
 
 import '../../core/routes.dart';
 import '../../state/cart.dart';
+import '../../state/catalog.dart';
 import '../../state/customer_nav.dart';
 import 'group_order_page.dart';
 import '../shared/profile_page.dart';
 import 'cart_page.dart';
 import 'home_page.dart';
 import 'orders_page.dart';
+import 'reorder.dart';
 import 'search_page.dart';
 
 class CustomerShell extends StatefulWidget {
@@ -28,6 +30,25 @@ class _CustomerShellState extends State<CustomerShell> {
       pendingGroupCode = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) Navigator.of(context).push(slideRoute(GroupOrderPage(code: code)));
+      });
+    }
+    // Opened from a WhatsApp bot link: fill the cart once the menu is in.
+    final link = parseCartLink(pendingCartLink);
+    pendingCartLink = null;
+    if (link != null) {
+      final catalog = context.read<Catalog>();
+      void apply() {
+        if (!mounted || catalog.loading) return;
+        catalog.removeListener(apply);
+        fillCart(context, link.restaurantId, link.items);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (catalog.loading) {
+          catalog.addListener(apply);
+        } else {
+          apply();
+        }
       });
     }
   }

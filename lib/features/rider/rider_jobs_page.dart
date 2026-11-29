@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/batching.dart';
 import '../../core/format.dart';
 import '../../core/live.dart';
 import '../../core/theme.dart';
@@ -15,13 +16,15 @@ class RiderJobsPage extends StatelessWidget {
     super.key,
     required this.online,
     required this.onOnlineChanged,
-    required this.hasActiveJob,
+    required this.active,
     required this.onAccepted,
   });
 
   final bool online;
   final ValueChanged<bool> onOnlineChanged;
-  final bool hasActiveJob;
+
+  /// The rider's current trip (empty when free).
+  final List<FoodOrder> active;
   final VoidCallback onAccepted;
 
   @override
@@ -102,8 +105,17 @@ class RiderJobsPage extends StatelessWidget {
                               ),
                               const DemandMapCard(),
                             ] else ...[
-                              for (final j in jobs)
-                                _JobCard(key: ValueKey(j.id), order: j, blocked: hasActiveJob, onAccepted: onAccepted),
+                              if (active.isNotEmpty && active.every((o) => o.eco) && active.length < Batching.maxOrders)
+                                const Padding(
+                                  padding: EdgeInsets.only(bottom: 12),
+                                  child: InfoBanner(
+                                    icon: Icons.eco_rounded,
+                                    color: AppColors.success,
+                                    text: 'You are on an eco trip. Eco orders on your way can join it, up to 3 orders, until you pick up.',
+                                  ),
+                                ),
+                              for (final j in _sorted(jobs))
+                                _JobCard(key: ValueKey(j.id), order: j, fit: Batching.fit(active, j), batching: active.isNotEmpty, onAccepted: onAccepted),
                               const DemandMapCard(),
                             ],
                           ],
@@ -115,6 +127,16 @@ class RiderJobsPage extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// While on a trip, jobs that fit it come first.
+  List<FoodOrder> _sorted(List<FoodOrder> jobs) {
+    if (active.isEmpty) return jobs;
+    final fits = <FoodOrder>[], rest = <FoodOrder>[];
+    for (final j in jobs) {
+      (Batching.fit(active, j).ok ? fits : rest).add(j);
+    }
+    return [...fits, ...rest];
   }
 }
 
@@ -149,9 +171,12 @@ class _OnlineToggle extends StatelessWidget {
 }
 
 class _JobCard extends StatefulWidget {
-  const _JobCard({super.key, required this.order, required this.blocked, required this.onAccepted});
+  const _JobCard({super.key, required this.order, required this.fit, required this.batching, required this.onAccepted});
   final FoodOrder order;
-  final bool blocked;
+
+  /// Whether it can join the rider's trip ([batching]) or be taken at all.
+  final BatchFit fit;
+  final bool batching;
   final VoidCallback onAccepted;
 
   @override
@@ -223,6 +248,9 @@ class _JobCardState extends State<_JobCard> {
             runSpacing: 8,
             children: [
               StatusChip(status: o.status, label: ready ? 'Ready now' : 'Being prepared'),
+              if (o.eco) _tag('🌿 Eco · can share a trip', AppColors.success),
+              if (widget.batching && widget.fit.ok)
+                _tag('On your way · +${widget.fit.extraMinutes} min, +${widget.fit.extraKm} km', AppColors.info),
               if (o.payment == PaymentMethod.cod)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -234,17 +262,27 @@ class _JobCardState extends State<_JobCard> {
           ),
           const SizedBox(height: 14),
           GradientButton(
-            label: widget.blocked ? 'Finish your current delivery first' : 'Accept delivery',
-            icon: widget.blocked ? null : Icons.check_rounded,
+            label: !widget.fit.ok
+                ? (o.eco ? widget.fit.reason ?? 'Finish your current trip first' : 'Finish your current delivery first')
+                : widget.batching
+                    ? 'Add to your trip'
+                    : 'Accept delivery',
+            icon: !widget.fit.ok ? null : (widget.batching ? Icons.add_road_rounded : Icons.check_rounded),
             height: 48,
             loading: _busy,
-            onPressed: widget.blocked ? null : _accept,
+            onPressed: widget.fit.ok ? _accept : null,
           ),
         ],
       ),
     );
   }
 }
+
+Widget _tag(String text, Color color) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
+      child: Text(text, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600)),
+    );
 
 class _RoutePoint extends StatelessWidget {
   const _RoutePoint({required this.color, required this.icon, required this.title, required this.text});

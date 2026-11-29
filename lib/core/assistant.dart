@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../data/models.dart';
 import 'config.dart';
+import 'taste.dart';
 
 /// One dish the assistant suggests, with how many and why.
 class AssistantPick {
@@ -40,6 +41,17 @@ class MenuEntry {
   final Restaurant restaurant;
 }
 
+/// What the assistant knows about the customer: their taste (from past
+/// orders), allergies and meal goal.
+class AssistantMemory {
+  const AssistantMemory({required this.user, required this.taste, required this.now});
+  final AppUser user;
+  final TasteProfile taste;
+  final DateTime now;
+
+  UsualOrder? get usual => taste.usualFor(now);
+}
+
 /// The QuickBite AI food assistant. With [AppConfig.assistantUrl] set, the
 /// request goes to the Cloudflare Worker, which asks Claude; the API key lives
 /// only in the worker. Without it (or if the worker can't be reached) a
@@ -53,7 +65,11 @@ class FoodAssistant {
     required String message,
     required List<AssistantTurn> history,
     required List<MenuEntry> menu,
+    AssistantMemory? memory,
   }) async {
+    // Never offer dishes that seem to contain something the customer avoids.
+    final avoid = memory?.user.allergies ?? const <String>[];
+    if (avoid.isNotEmpty) menu = menu.where((m) => allergensIn(m.food, avoid).isEmpty).toList();
     if (menu.isEmpty) {
       return const AssistantReply(
         text: "No restaurants deliver to your selected address right now, so I can't suggest anything yet. Try another address?",
@@ -61,15 +77,16 @@ class FoodAssistant {
     }
     if (usesClaude) {
       try {
-        return await _askClaude(message, history, menu);
+        return await _askClaude(message, history, menu, memory);
       } catch (e) {
         debugPrint('Assistant server unavailable, using on-device matcher: $e');
       }
     }
-    return localMatch(message, menu);
+    return localMatch(message, menu, memory: memory);
   }
 
-  static Future<AssistantReply> _askClaude(String message, List<AssistantTurn> history, List<MenuEntry> menu) async {
+  static Future<AssistantReply> _askClaude(
+      String message, List<AssistantTurn> history, List<MenuEntry> menu, AssistantMemory? memory) async {
     final byId = {for (final m in menu) m.food.id: m};
     final body = jsonEncode({
       'message': message,
@@ -90,11 +107,14 @@ class FoodAssistant {
             'rating': m.food.rating,
             'popular': m.food.isPopular,
             'calories': m.food.calories,
+            'protein': m.food.protein,
             'about': m.food.description.length > 90 ? '${m.food.description.substring(0, 90)}…' : m.food.description,
             'etaMin': m.restaurant.deliveryMinutes,
             'km': m.restaurant.distanceKm,
           },
       ],
+      if (memory != null && (!memory.taste.isEmpty || memory.user.allergies.isNotEmpty || memory.user.mealCalorieGoal > 0))
+        'profile': memory.taste.toAssistantJson(memory.user, memory.now),
     });
     final res = await http
         .post(Uri.parse(AppConfig.assistantUrl), headers: {'Content-Type': 'application/json'}, body: body)
@@ -125,9 +145,30 @@ class FoodAssistant {
   // On-device matcher (English, plus common Malayalam and Hindi words)
   // ---------------------------------------------------------------------------
   @visibleForTesting
-  static AssistantReply localMatch(String message, List<MenuEntry> menu) {
+  static AssistantReply localMatch(String message, List<MenuEntry> menu, {AssistantMemory? memory}) {
     final q = message.toLowerCase();
     bool has(List<String> words) => words.any(q.contains);
+
+    // "My usual" / "same as last time" / പതിവ് / हमेशा वाला
+    final usual = memory?.usual;
+    if (usual != null &&
+        has(['usual', 'same as', 'again', 'reorder', 'repeat', 'last time', 'regular', 'പതിവ്', 'സ്ഥിരം', 'हमेशा', 'वही', 'पिछली बार'])) {
+      final byId = {for (final m in menu) m.food.id: m};
+      final picks = <AssistantPick>[
+        for (final l in usual.order.lines)
+          if (byId[l.foodId] case final m?) AssistantPick(food: m.food, qty: l.qty, reason: 'your usual · ordered ${usual.times} times'),
+      ];
+      if (picks.isNotEmpty) {
+        final total = picks.fold<double>(0, (s, p) => s + p.food.price * p.qty);
+        return AssistantReply(
+          text: 'Your usual from ${usual.order.restaurantName}: about ₹${total.round()}. Tap "Add all to cart" and it\'s on its way.',
+          picks: picks,
+          suggestions: const ['Something different today', 'Make it lighter', 'Add a dessert'],
+        );
+      }
+    }
+    final favourites = {for (final f in memory?.taste.favourites ?? const []) f.foodId: f.qty};
+    final mealGoal = memory?.user.mealCalorieGoal ?? 0;
 
     // Budget: "under 300", "below ₹250", "300 rs", "₹ 400"
     double? budget;
@@ -188,6 +229,9 @@ class FoodAssistant {
 
     double score(MenuEntry m) {
       var s = m.food.rating * 10 + (m.food.isPopular ? 6 : 0) - m.restaurant.deliveryMinutes / 6;
+      // Things they love rank higher; so do dishes inside their meal goal.
+      s += (favourites[m.food.id] ?? 0).clamp(0, 4) * 3;
+      if (mealGoal > 0 && m.food.calories > 0 && m.food.calories > mealGoal) s -= 8;
       if (spicy && RegExp('spic|chilli|schezwan|peri|masala|hot').hasMatch(m.food.description.toLowerCase() + m.food.name.toLowerCase())) {
         s += 12;
       }
@@ -218,7 +262,7 @@ class FoodAssistant {
         food: m.food,
         qty: people,
         reason: [
-          if (m.food.isPopular) 'bestseller',
+          if (favourites.containsKey(m.food.id)) 'one of your favourites' else if (m.food.isPopular) 'bestseller',
           'rated ${m.food.rating.toStringAsFixed(1)}',
           if (m.food.isVeg) 'veg',
         ].join(' · '),

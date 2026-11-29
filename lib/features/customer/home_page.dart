@@ -14,7 +14,13 @@ import '../../data/repository.dart';
 import '../../state/catalog.dart';
 import '../../state/customer_nav.dart';
 import '../../state/session.dart';
+import '../../core/config.dart';
+import '../../core/nutrition.dart';
+import '../../core/taste.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../shared/order_widgets.dart';
+import 'nutrition_page.dart';
+import 'reorder.dart';
 import 'addresses_page.dart';
 import 'assistant_page.dart';
 import 'group_order_page.dart';
@@ -134,6 +140,7 @@ class _HomePageState extends State<HomePage> {
         ),
         const SliverToBoxAdapter(child: _ActiveOrderBanner()),
         const SliverToBoxAdapter(child: _SmartActions()),
+        const SliverToBoxAdapter(child: _ForYou()),
         const SliverToBoxAdapter(child: _PromoCarousel()),
         const SliverToBoxAdapter(child: SectionHeader(title: 'Explore by category', padding: EdgeInsets.fromLTRB(20, 22, 12, 12))),
         SliverToBoxAdapter(
@@ -812,6 +819,196 @@ class _PromoCard extends StatelessWidget {
                   ],
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// "Your usual" (one tap to reorder what they always have at this time of
+/// day) and this week's nutrition, learned from the customer's orders.
+class _ForYou extends StatelessWidget {
+  const _ForYou();
+
+  @override
+  Widget build(BuildContext context) {
+    final user = context.watch<Session>().user;
+    if (user == null) return const SizedBox.shrink();
+    final repo = context.read<AppRepository>();
+    final catalog = context.watch<Catalog>();
+    return Live<List<FoodOrder>>(
+      key: ValueKey('foryou-${user.id}'),
+      stream: () => repo.watchCustomerOrders(user.id),
+      loading: const SizedBox.shrink(),
+      builder: (context, orders) {
+        final now = DateTime.now();
+        final taste = TasteProfile.from(orders, user.id, now: now);
+        final usual = taste.usualFor(now);
+        final week = Nutrition.week(orders, user.id, now: now, lookup: catalog.food);
+        final usualRestaurant = usual == null ? null : catalog.restaurant(usual.order.restaurantId);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+          child: Column(
+            children: [
+              if (usual != null && usualRestaurant != null && usualRestaurant.canOrder)
+                _UsualCard(usual: usual, slotNow: MealSlot.of(now)),
+              if (week.mealCount > 0 || user.mealCalorieGoal > 0 || user.weeklyProteinGoal > 0) ...[
+                const SizedBox(height: 10),
+                _NutritionStrip(week: week, user: user),
+              ],
+              if (AppConfig.whatsappNumber.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                const _WhatsAppTile(),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _UsualCard extends StatelessWidget {
+  const _UsualCard({required this.usual, required this.slotNow});
+  final UsualOrder usual;
+  final MealSlot slotNow;
+
+  @override
+  Widget build(BuildContext context) {
+    final o = usual.order;
+    final catalog = context.read<Catalog>();
+    // Today's prices, not the old order's.
+    var total = 0.0;
+    for (final l in o.lines) {
+      total += (catalog.food(l.foodId)?.price ?? l.price) * l.qty;
+    }
+    final matchesNow = usual.slot == slotNow;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => fillCart(context, o.restaurantId, {for (final l in o.lines) l.foodId: l.qty}),
+        child: Ink(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: kSoftShadow,
+            border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
+          ),
+          child: Row(
+            children: [
+              FoodArt(emoji: o.lines.first.emoji, color: o.restaurantColorValue, width: 52, height: 52, radius: 16),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      matchesNow ? '${slotNow.emoji} Your usual ${slotNow.label}?' : '🔁 Your usual',
+                      style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(o.itemsSummary, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                    Text('${o.restaurantName} · ordered ${usual.times} times',
+                        style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(gradient: AppColors.brandGradient, borderRadius: BorderRadius.circular(14)),
+                child: Column(
+                  children: [
+                    Text(money(total), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13.5)),
+                    const Text('One tap', style: TextStyle(color: Colors.white, fontSize: 10.5)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NutritionStrip extends StatelessWidget {
+  const _NutritionStrip({required this.week, required this.user});
+  final WeekNutrition week;
+  final AppUser user;
+
+  @override
+  Widget build(BuildContext context) {
+    final proteinGoal = user.weeklyProteinGoal;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => Navigator.of(context).push(slideRoute(const NutritionPage())),
+        child: Ink(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(color: AppColors.success.withValues(alpha: 0.09), borderRadius: BorderRadius.circular(18)),
+          child: Row(
+            children: [
+              const Text('🥗', style: TextStyle(fontSize: 22)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('This week', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                    Text(
+                      '${week.calories} kcal · ${week.protein}${proteinGoal > 0 ? '/$proteinGoal' : ''} g protein · ${plural(week.mealCount, 'meal')}',
+                      style: const TextStyle(color: AppColors.body, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WhatsAppTile extends StatelessWidget {
+  const _WhatsAppTile();
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => launchUrl(
+          Uri.https('wa.me', '/${AppConfig.whatsappNumber}', {'text': 'Hi QuickBite! What can I get for dinner under ₹300?'}),
+          mode: LaunchMode.externalApplication,
+        ),
+        child: Ink(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(color: const Color(0xFF25D366).withValues(alpha: 0.12), borderRadius: BorderRadius.circular(18)),
+          child: const Row(
+            children: [
+              Text('💬', style: TextStyle(fontSize: 22)),
+              SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Order on WhatsApp', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                    Text('Chat in English, Malayalam or Hindi', style: TextStyle(color: AppColors.body, fontSize: 12)),
+                  ],
+                ),
+              ),
+              Icon(Icons.open_in_new_rounded, color: AppColors.muted, size: 18),
             ],
           ),
         ),

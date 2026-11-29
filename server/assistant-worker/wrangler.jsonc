@@ -5,9 +5,16 @@
   "compatibility_date": "2026-11-20",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "ALLOWED_ORIGINS": "https://food-delivery-app-48893.web.app,https://food-delivery-app-48893.firebaseapp.com"
+    "ALLOWED_ORIGINS": "https://food-delivery-app-48893.web.app,https://food-delivery-app-48893.firebaseapp.com",
+    // Public catalog the WhatsApp bot reads (restaurants and foods are public in firestore.rules).
+    "FIRESTORE_URL": "https://firestore.googleapis.com/v1/projects/food-delivery-app-48893/databases/(default)/documents",
+    "GRAPH_API_URL": "https://graph.facebook.com/v23.0",
+    "APP_URL": "https://food-delivery-app-48893.web.app"
   },
-  // 20 requests per minute per client IP.
+  // WhatsApp bot memory: each customer's shared location and last messages
+  // (30 days). Created automatically on the first deploy.
+  "kv_namespaces": [{ "binding": "BOT" }],
+  // 20 requests per minute per client IP (app) or WhatsApp number (bot).
   "ratelimits": [
     { "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
   ],

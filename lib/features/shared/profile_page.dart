@@ -12,6 +12,7 @@ import '../../data/repository.dart';
 import '../../state/session.dart';
 import '../customer/addresses_page.dart';
 import '../customer/favorites_page.dart';
+import '../customer/nutrition_page.dart';
 
 /// Account screen shared by every role. [extraTiles] adds role-specific rows.
 class ProfilePage extends StatefulWidget {
@@ -146,6 +147,16 @@ class _ProfilePageState extends State<ProfilePage> {
                 onTap: () => Navigator.of(context).push(slideRoute(const FavoritesPage())),
               ),
               _Tile(
+                icon: Icons.monitor_heart_outlined,
+                title: 'Nutrition, goals & allergies',
+                subtitle: [
+                  if (user.mealCalorieGoal > 0) '${user.mealCalorieGoal} kcal per meal',
+                  if (user.weeklyProteinGoal > 0) '${user.weeklyProteinGoal} g protein a week',
+                  if (user.allergies.isNotEmpty) 'avoiding ${user.allergies.map((a) => allergenById(a)?.label.toLowerCase() ?? a).join(', ')}',
+                ].join(' · ').ifEmpty('Track calories and protein, set foods to avoid'),
+                onTap: () => Navigator.of(context).push(slideRoute(const NutritionPage())),
+              ),
+              _Tile(
                 icon: Icons.local_offer_outlined,
                 title: 'Offers & promo codes',
                 subtitle: kPromos.map((p) => p.code).join(', '),
@@ -195,7 +206,7 @@ class _ProfilePageState extends State<ProfilePage> {
               onTap: () => showAboutDialog(
                 context: context,
                 applicationName: AppConfig.appName,
-                applicationVersion: '2.0.0',
+                applicationVersion: '2.1.0',
                 applicationLegalese: 'Customer, restaurant and delivery partner app in one.',
               ),
             ),
@@ -348,4 +359,8 @@ class _SwitchTile extends StatelessWidget {
       onTap: () => onChanged(!value),
     );
   }
+}
+
+extension on String {
+  String ifEmpty(String other) => isEmpty ? other : this;
 }

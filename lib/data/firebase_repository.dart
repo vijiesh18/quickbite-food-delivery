@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart' hide GeoPoint;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/batching.dart';
 import '../core/geo.dart';
 import 'models.dart';
 import 'repository.dart';
@@ -368,8 +369,21 @@ class FirebaseRepository extends AppRepository {
   @override
   Future<void> acceptJob(String orderId, AppUser rider) => _guard(() async {
         final mine = await _orders.where('riderId', isEqualTo: rider.id).get();
-        final busy = mine.docs.any((d) => OrderStatus.parse(d.data()['status']).isActive);
-        if (busy) throw const AppException('Finish your current delivery before accepting another.');
+        final active = [
+          for (final d in mine.docs)
+            if (OrderStatus.parse(d.data()['status']).isActive) FoodOrder.fromMap(d.id, d.data()),
+        ];
+        if (active.isNotEmpty) {
+          final job = await _orders.doc(orderId).get();
+          final data = job.data();
+          if (data == null) throw const AppException('Order not found');
+          final fit = Batching.fit(active, FoodOrder.fromMap(job.id, data));
+          if (!fit.ok) {
+            throw AppException(active.length == 1 && data['eco'] != true
+                ? 'Finish your current delivery before accepting another.'
+                : "Can't add this order to your trip: ${fit.reason}.");
+          }
+        }
         await _db.runTransaction((tx) async {
           final ref = _orders.doc(orderId);
           final snap = await tx.get(ref);

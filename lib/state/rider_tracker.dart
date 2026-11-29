@@ -28,7 +28,9 @@ class RiderTracker extends ChangeNotifier {
   StreamSubscription<Position>? _sub;
   bool _plainGps = false;
   Timer? _heartbeat;
-  FoodOrder? _order;
+
+  /// Every active order on the rider's trip (more than one when batched).
+  List<FoodOrder> _orders = const [];
   bool _writing = false;
   DateTime? _sentAt;
   GeoPoint? _sentPos;
@@ -42,20 +44,26 @@ class RiderTracker extends ChangeNotifier {
   /// When the customer last received the rider's position.
   DateTime? get lastSentAt => _sentAt;
 
-  String? get orderId => _order?.id;
+  List<String> get orderIds => [for (final o in _orders) o.id];
 
-  /// Starts sharing for [order], or keeps sharing if already doing so. Call
-  /// it again whenever the order changes (status updates).
-  void track(FoodOrder order) {
-    final same = _order?.id == order.id;
-    _order = order;
-    if (same && state != ShareState.off) return; // running, starting, or waiting for retry()
+  /// Starts sharing for [orders] (the rider's active trip), or keeps sharing
+  /// if already doing so. Call it again whenever the orders change.
+  void track(List<FoodOrder> orders) {
+    if (orders.isEmpty) return stop();
+    final wasTracking = _orders.isNotEmpty;
+    final added = orders.where((o) => !_orders.any((x) => x.id == o.id)).isNotEmpty;
+    _orders = List.unmodifiable(orders);
+    if (wasTracking && state != ShareState.off) {
+      // A new order joined the trip: send it our position straight away.
+      if (added && last != null && state == ShareState.live) _send(last!, force: true);
+      return; // running, starting, or waiting for retry()
+    }
     _start();
   }
 
   /// Tries again after a permission or GPS problem.
   void retry() {
-    if (_order != null) _start();
+    if (_orders.isNotEmpty) _start();
   }
 
   Future<void> _start() async {
@@ -72,7 +80,7 @@ class RiderTracker extends ChangeNotifier {
       _fail(e);
       return;
     }
-    if (_order == null) return; // stopped meanwhile
+    if (_orders.isEmpty) return; // stopped meanwhile
     _listen();
     _heartbeat?.cancel();
     _heartbeat = Timer.periodic(const Duration(seconds: 20), (_) {
@@ -89,7 +97,7 @@ class RiderTracker extends ChangeNotifier {
   Future<void> _onStreamError(Object e) async {
     if (!_plainGps && await LocationService.plainGpsWorks(e)) {
       _plainGps = true;
-      if (_order != null) _listen();
+      if (_orders.isNotEmpty) _listen();
       return;
     }
     _fail(e);
@@ -115,8 +123,8 @@ class RiderTracker extends ChangeNotifier {
   }
 
   Future<void> _send(Position p, {bool force = false}) async {
-    final o = _order;
-    if (o == null || _writing) return;
+    final orders = _orders;
+    if (orders.isEmpty || _writing) return;
     final here = (lat: p.latitude, lng: p.longitude);
     final now = DateTime.now();
     final since = _sentAt == null ? null : now.difference(_sentAt!);
@@ -128,12 +136,16 @@ class RiderTracker extends ChangeNotifier {
     if (!due) return;
     _writing = true;
     try {
-      await repo.updateRiderLocation(
-        o.id,
-        here,
-        heading: p.heading >= 0 && p.speed > 0.5 ? p.heading : null,
-        progress: o.status == OrderStatus.pickedUp ? progressAt(o, here) : null,
-      );
+      final heading = p.heading >= 0 && p.speed > 0.5 ? p.heading : null;
+      await Future.wait([
+        for (final o in orders)
+          repo.updateRiderLocation(
+            o.id,
+            here,
+            heading: heading,
+            progress: o.status == OrderStatus.pickedUp ? progressAt(o, here) : null,
+          ),
+      ]);
       _sentAt = now;
       _sentPos = here;
       notifyListeners();
@@ -156,12 +168,12 @@ class RiderTracker extends ChangeNotifier {
   }
 
   void stop() {
-    if (_order == null && state == ShareState.off) return;
+    if (_orders.isEmpty && state == ShareState.off) return;
     _sub?.cancel();
     _sub = null;
     _heartbeat?.cancel();
     _heartbeat = null;
-    _order = null;
+    _orders = const [];
     state = ShareState.off;
     error = null;
     _sentAt = null;

@@ -151,6 +151,9 @@ class AppUser {
     this.restaurantId,
     this.favorites = const [],
     this.addresses = const [],
+    this.allergies = const [],
+    this.mealCalorieGoal = 0,
+    this.weeklyProteinGoal = 0,
   });
 
   final String id;
@@ -161,6 +164,14 @@ class AppUser {
   final String? restaurantId;
   final List<String> favorites;
   final List<Address> addresses;
+
+  /// Ingredients to avoid (ids from [kAllergens]); QuickBite AI never suggests
+  /// dishes whose description mentions them.
+  final List<String> allergies;
+
+  /// Nutrition goals (0 = not set): calories per meal, protein per week (g).
+  final int mealCalorieGoal;
+  final int weeklyProteinGoal;
 
   String get firstName {
     final parts = name.trim().split(RegExp(r'\s+'));
@@ -180,6 +191,9 @@ class AppUser {
     String? restaurantId,
     List<String>? favorites,
     List<Address>? addresses,
+    List<String>? allergies,
+    int? mealCalorieGoal,
+    int? weeklyProteinGoal,
   }) =>
       AppUser(
         id: id,
@@ -190,6 +204,9 @@ class AppUser {
         restaurantId: restaurantId ?? this.restaurantId,
         favorites: favorites ?? this.favorites,
         addresses: addresses ?? this.addresses,
+        allergies: allergies ?? this.allergies,
+        mealCalorieGoal: mealCalorieGoal ?? this.mealCalorieGoal,
+        weeklyProteinGoal: weeklyProteinGoal ?? this.weeklyProteinGoal,
       );
 
   Map<String, dynamic> toMap() => {
@@ -200,6 +217,9 @@ class AppUser {
         'restaurantId': restaurantId,
         'favorites': favorites,
         'addresses': addresses.map((a) => a.toMap()).toList(),
+        'allergies': allergies,
+        'mealCalorieGoal': mealCalorieGoal,
+        'weeklyProteinGoal': weeklyProteinGoal,
       };
 
   factory AppUser.fromMap(String id, Map<String, dynamic> m) => AppUser(
@@ -211,6 +231,9 @@ class AppUser {
         restaurantId: _sn(m['restaurantId']),
         favorites: _ls(m['favorites']),
         addresses: _lm(m['addresses']).map(Address.fromMap).toList(),
+        allergies: _ls(m['allergies']),
+        mealCalorieGoal: _i(m['mealCalorieGoal']),
+        weeklyProteinGoal: _i(m['weeklyProteinGoal']),
       );
 }
 
@@ -393,6 +416,7 @@ class FoodItem {
     this.isAvailable = true,
     this.isPopular = false,
     this.calories = 0,
+    this.protein = 0,
     this.imageUrl,
   });
 
@@ -410,6 +434,9 @@ class FoodItem {
   final bool isAvailable;
   final bool isPopular;
   final int calories;
+
+  /// Grams of protein per portion (0 = unknown).
+  final int protein;
   final String? imageUrl;
 
   Color get colorValue => Color(color);
@@ -425,6 +452,7 @@ class FoodItem {
     bool? isAvailable,
     bool? isPopular,
     int? calories,
+    int? protein,
   }) =>
       FoodItem(
         id: id,
@@ -441,6 +469,7 @@ class FoodItem {
         isAvailable: isAvailable ?? this.isAvailable,
         isPopular: isPopular ?? this.isPopular,
         calories: calories ?? this.calories,
+        protein: protein ?? this.protein,
         imageUrl: imageUrl,
       );
 
@@ -458,6 +487,7 @@ class FoodItem {
         'isAvailable': isAvailable,
         'isPopular': isPopular,
         'calories': calories,
+        'protein': protein,
         'imageUrl': imageUrl,
       };
 
@@ -476,6 +506,7 @@ class FoodItem {
         isAvailable: _b(m['isAvailable'], true),
         isPopular: _b(m['isPopular']),
         calories: _i(m['calories']),
+        protein: _i(m['protein']),
         imageUrl: _sn(m['imageUrl']),
       );
 }
@@ -584,6 +615,8 @@ class OrderLine {
     required this.price,
     required this.qty,
     required this.isVeg,
+    this.calories = 0,
+    this.protein = 0,
   });
 
   final String foodId;
@@ -593,6 +626,10 @@ class OrderLine {
   final double price;
   final int qty;
   final bool isVeg;
+
+  /// Per portion, copied from the dish when ordered (0 = unknown).
+  final int calories;
+  final int protein;
 
   double get total => price * qty;
 
@@ -604,6 +641,8 @@ class OrderLine {
         'price': price,
         'qty': qty,
         'isVeg': isVeg,
+        'calories': calories,
+        'protein': protein,
       };
 
   factory OrderLine.fromMap(Map<String, dynamic> m) => OrderLine(
@@ -614,6 +653,8 @@ class OrderLine {
         price: _d(m['price']),
         qty: _i(m['qty'], 1),
         isVeg: _b(m['isVeg'], true),
+        calories: _i(m['calories']),
+        protein: _i(m['protein']),
       );
 }
 
@@ -686,6 +727,7 @@ class FoodOrder {
     this.memberIds = const [],
     this.dealId,
     this.pickupUntilMs,
+    this.eco = false,
   });
 
   final String id;
@@ -756,6 +798,10 @@ class FoodOrder {
   /// Surplus deal reserved by this pickup order.
   final String? dealId;
   final int? pickupUntilMs;
+
+  /// Eco delivery: cheaper, and the rider may carry another eco order on the
+  /// same trip.
+  final bool eco;
 
   bool get isPickup => fulfilment == Fulfilment.pickup;
   bool get isGroup => groupId != null && splits.isNotEmpty;
@@ -893,6 +939,7 @@ class FoodOrder {
         memberIds: memberIds,
         dealId: dealId,
         pickupUntilMs: pickupUntilMs,
+        eco: eco,
       );
 
   /// Returns a copy moved to [next], stamping the time of the change.
@@ -950,6 +997,7 @@ class FoodOrder {
         'memberIds': memberIds.isEmpty ? [customerId] : memberIds,
         'dealId': dealId,
         'pickupUntil': pickupUntilMs,
+        'eco': eco,
       };
 
   factory FoodOrder.fromMap(String id, Map<String, dynamic> m) => FoodOrder(
@@ -1000,7 +1048,47 @@ class FoodOrder {
         memberIds: _ls(m['memberIds']),
         dealId: _sn(m['dealId']),
         pickupUntilMs: m['pickupUntil'] is num ? (m['pickupUntil'] as num).toInt() : null,
+        eco: _b(m['eco']),
       );
+}
+
+// ---------------------------------------------------------------------------
+// Allergens (matched against dish names and descriptions)
+// ---------------------------------------------------------------------------
+class Allergen {
+  const Allergen(this.id, this.label, this.emoji, this.words);
+  final String id;
+  final String label;
+  final String emoji;
+
+  /// Words in a dish's name or description that suggest it contains this.
+  final List<String> words;
+}
+
+const kAllergens = <Allergen>[
+  Allergen('nuts', 'Nuts', '🥜', ['nut', 'cashew', 'almond', 'peanut', 'pista', 'walnut', 'praline', 'kaju', 'badam']),
+  Allergen('dairy', 'Dairy', '🥛', ['milk', 'cream', 'butter', 'cheese', 'paneer', 'ghee', 'yogurt', 'curd', 'raita', 'mozzarella', 'cheddar', 'parmesan', 'mascarpone', 'ice cream', 'gelato', 'latte', 'makhani', 'shake', 'malai', 'khoya']),
+  Allergen('gluten', 'Gluten', '🌾', ['wheat', 'naan', 'bread', 'bun', 'brioche', 'pizza', 'crust', 'noodle', 'pasta', 'waffle', 'pastry', 'cake', 'brownie', 'panko', 'wrap', 'roti', 'semolina', 'rava', 'cookie', 'oreo', 'granola', 'breadstick', 'ramen', 'momo', 'dumpling', 'ladyfinger']),
+  Allergen('egg', 'Egg', '🥚', ['egg', 'mayo', 'omelette', 'katsu', 'tiramisu']),
+  Allergen('seafood', 'Fish & seafood', '🐟', ['fish', 'salmon', 'tuna', 'prawn', 'shrimp', 'crab', 'seafood', 'nori', 'sushi']),
+  Allergen('soy', 'Soy', '🫘', ['soy', 'tofu', 'miso', 'edamame']),
+];
+
+Allergen? allergenById(String id) {
+  for (final a in kAllergens) {
+    if (a.id == id) return a;
+  }
+  return null;
+}
+
+/// The allergens (from [avoid]) that [food] seems to contain, going by its
+/// name and description. A hint, not a guarantee: kitchens can't promise this.
+List<Allergen> allergensIn(FoodItem food, Iterable<String> avoid) {
+  final text = '${food.name} ${food.description}'.toLowerCase();
+  return [
+    for (final id in avoid)
+      if (allergenById(id) case final a? when a.words.any(text.contains)) a,
+  ];
 }
 
 // ---------------------------------------------------------------------------

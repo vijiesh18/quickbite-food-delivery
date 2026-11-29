@@ -4,6 +4,10 @@ import 'package:flutter/foundation.dart';
 /// the customer is signed in.
 String? pendingGroupCode;
 
+/// A cart from a WhatsApp bot link (`?cart=r_dosa:f_dosa_1x2,...`), filled in
+/// once the customer is signed in and the menu has loaded.
+String? pendingCartLink;
+
 /// Lets any screen (including pushed routes) switch the customer's bottom tab.
 class CustomerNav extends ChangeNotifier {
   static const home = 0;

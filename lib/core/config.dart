@@ -41,4 +41,17 @@ class AppConfig {
   /// asks Claude for dish suggestions. Leave empty to use only the on-device
   /// matcher. Override at build time with --dart-define=ASSISTANT_URL=...
   static const assistantUrl = String.fromEnvironment('ASSISTANT_URL');
+
+  /// WhatsApp number of the QuickBite ordering bot (digits with country code,
+  /// e.g. 919876543210), set up with `server/assistant-worker`. Empty hides
+  /// the "Order on WhatsApp" button. Override with --dart-define=WHATSAPP_NUMBER=...
+  static const whatsappNumber = String.fromEnvironment('WHATSAPP_NUMBER');
+
+  /// Public web address of the app (used in links the WhatsApp bot sends).
+  static const webUrl = 'https://food-delivery-app-48893.web.app';
+
+  /// Eco delivery: this much off the delivery fee, in exchange for up to
+  /// [ecoExtraMinutes] more while the rider picks up another order on the way.
+  static const ecoSaving = 15.0;
+  static const ecoExtraMinutes = 8;
 }

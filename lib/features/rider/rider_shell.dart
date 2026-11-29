@@ -20,36 +20,46 @@ class TripController extends ChangeNotifier {
   TripController(this.repo);
   final AppRepository repo;
 
-  Timer? _timer;
-  String? orderId;
-  double progress = 0;
+  /// One simulated ride per order (a batched trip has several).
+  final Map<String, Timer> _timers = {};
+  final Map<String, double> _progress = {};
 
-  bool isRunning(String id) => _timer != null && orderId == id;
+  bool isRunning(String id) => _timers.containsKey(id);
+  double progressOf(String id) => _progress[id] ?? 0;
 
   void start(FoodOrder order, {double from = 0}) {
-    stop();
     final id = order.id;
+    stop(id);
     final step = simulatedTripStep(order);
-    orderId = id;
-    progress = from;
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      progress = math.min(1, progress + step);
-      repo.updateRiderProgress(id, progress);
-      if (progress >= 1) stop();
+    _progress[id] = from;
+    _timers[id] = Timer.periodic(const Duration(seconds: 1), (_) {
+      final p = math.min(1.0, (_progress[id] ?? 0) + step);
+      _progress[id] = p;
+      repo.updateRiderProgress(id, p);
+      if (p >= 1) stop(id);
       notifyListeners();
     });
     notifyListeners();
   }
 
-  void stop() {
-    _timer?.cancel();
-    _timer = null;
+  /// Stops the ride for [id], or every ride when [id] is null.
+  void stop([String? id]) {
+    if (id == null) {
+      for (final t in _timers.values) {
+        t.cancel();
+      }
+      _timers.clear();
+    } else {
+      _timers.remove(id)?.cancel();
+    }
     notifyListeners();
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    for (final t in _timers.values) {
+      t.cancel();
+    }
     super.dispose();
   }
 }
@@ -77,9 +87,10 @@ class _RiderShellState extends State<RiderShell> {
     _sub = repo.watchRiderOrders(user.id).listen((list) {
       if (!mounted) return;
       setState(() => _mine = list);
-      // Live mode: share this phone's GPS for as long as a delivery is active.
-      final active = list.where((o) => o.status.isActive).firstOrNull;
-      if (active != null && !repo.isDemo) {
+      // Live mode: share this phone's GPS for as long as a delivery is active
+      // (with every order on the trip, when batched).
+      final active = list.where((o) => o.status.isActive).toList();
+      if (active.isNotEmpty && !repo.isDemo) {
         _tracker.track(active);
       } else {
         _tracker.stop();
@@ -102,7 +113,8 @@ class _RiderShellState extends State<RiderShell> {
   @override
   Widget build(BuildContext context) {
     final mine = _mine;
-    final active = mine?.where((o) => o.status.isActive).firstOrNull;
+    // Oldest first: the order they took first leads the trip.
+    final active = (mine ?? const <FoodOrder>[]).where((o) => o.status.isActive).toList().reversed.toList();
     return MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: _trip),
@@ -115,10 +127,10 @@ class _RiderShellState extends State<RiderShell> {
             RiderJobsPage(
               online: _online,
               onOnlineChanged: (v) => setState(() => _online = v),
-              hasActiveJob: active != null,
+              active: active,
               onAccepted: () => setState(() => _tab = 1),
             ),
-            RiderActivePage(order: active, loading: mine == null, onFindJobs: () => setState(() => _tab = 0)),
+            RiderActivePage(orders: active, loading: mine == null, onFindJobs: () => setState(() => _tab = 0)),
             RiderEarningsPage(orders: mine),
             const ProfilePage(),
           ],
@@ -129,8 +141,18 @@ class _RiderShellState extends State<RiderShell> {
           destinations: [
             const NavigationDestination(icon: Icon(Icons.work_outline_rounded), selectedIcon: Icon(Icons.work_rounded), label: 'Jobs'),
             NavigationDestination(
-              icon: Badge(isLabelVisible: active != null, smallSize: 9, child: const Icon(Icons.delivery_dining_outlined)),
-              selectedIcon: Badge(isLabelVisible: active != null, smallSize: 9, child: const Icon(Icons.delivery_dining_rounded)),
+              icon: Badge(
+                isLabelVisible: active.isNotEmpty,
+                label: active.length > 1 ? Text('${active.length}') : null,
+                smallSize: 9,
+                child: const Icon(Icons.delivery_dining_outlined),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: active.isNotEmpty,
+                label: active.length > 1 ? Text('${active.length}') : null,
+                smallSize: 9,
+                child: const Icon(Icons.delivery_dining_rounded),
+              ),
               label: 'Active',
             ),
             const NavigationDestination(

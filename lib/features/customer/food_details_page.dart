@@ -8,6 +8,7 @@ import '../../core/widgets.dart';
 import '../../data/models.dart';
 import '../../state/cart.dart';
 import '../../state/catalog.dart';
+import '../../state/session.dart';
 import 'cart_page.dart';
 import 'food_widgets.dart';
 import 'restaurant_page.dart';
@@ -295,6 +296,9 @@ class _Details extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cat = categoryById(item.category);
+    final user = context.watch<Session>().user;
+    final goal = user?.mealCalorieGoal ?? 0;
+    final avoid = allergensIn(item, user?.allergies ?? const []);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -311,9 +315,20 @@ class _Details extends StatelessWidget {
             if (item.isPopular) _pill('🔥 Bestseller'),
             _pill(item.isVeg ? '🌱 Vegetarian' : '🍗 Contains meat'),
             if (item.calories > 0) _pill('⚡ ${item.calories} kcal'),
+            if (item.protein > 0) _pill('💪 ${item.protein} g protein'),
+            if (goal > 0 && item.calories > 0)
+              _pill(item.calories <= goal ? '✅ Fits your $goal kcal meal goal' : '⚠️ ${item.calories - goal} kcal over your meal goal'),
           ],
         ),
         const SizedBox(height: 16),
+        if (avoid.isNotEmpty) ...[
+          InfoBanner(
+            icon: Icons.warning_amber_rounded,
+            color: AppColors.nonVeg,
+            text: 'May contain ${avoid.map((a) => a.label.toLowerCase()).join(' and ')}, which you avoid (going by the description). Check with the restaurant.',
+          ),
+          const SizedBox(height: 10),
+        ],
         const Text(
           'Allergen info: please mention any allergies in the cooking instructions at checkout.',
           style: TextStyle(color: AppColors.muted, fontSize: 12),

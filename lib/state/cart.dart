@@ -22,6 +22,9 @@ class CartController extends ChangeNotifier {
   PaymentMethod payment = PaymentMethod.cod;
   String note = '';
 
+  /// Eco delivery (batched with another order on the way, cheaper).
+  bool eco = false;
+
   List<CartLine> get lines => _lines.values.toList();
   bool get isEmpty => _lines.isEmpty;
   int get count => _lines.values.fold(0, (s, l) => s + l.qty);
@@ -68,6 +71,7 @@ class CartController extends ChangeNotifier {
     restaurant = null;
     promo = null;
     note = '';
+    eco = false;
     if (notify) notifyListeners();
   }
 
@@ -88,6 +92,11 @@ class CartController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setEco(bool value) {
+    eco = value;
+    notifyListeners();
+  }
+
   void setPayment(PaymentMethod method) {
     payment = method;
     notifyListeners();
@@ -101,12 +110,17 @@ class CartController extends ChangeNotifier {
   double get subtotal => _lines.values.fold(0.0, (s, l) => s + l.total);
   double get baseDeliveryFee => restaurant?.deliveryFee ?? 0;
   bool get freeDelivery => promo?.freeDelivery ?? false;
-  double get deliveryFee => freeDelivery ? 0 : baseDeliveryFee;
+  double get ecoSaving => eco && !freeDelivery ? math.min(AppConfig.ecoSaving, baseDeliveryFee) : 0;
+  double get deliveryFee => freeDelivery ? 0 : baseDeliveryFee - ecoSaving;
   double get platformFee => isEmpty ? 0 : AppConfig.platformFee;
   double get discount => promo?.discountFor(subtotal) ?? 0;
   double get taxes => _round(math.max(0, subtotal - discount) * AppConfig.taxRate);
   double get total => _round(subtotal - discount + deliveryFee + platformFee + taxes);
-  double get savings => discount + (freeDelivery ? baseDeliveryFee : 0);
+  double get savings => discount + (freeDelivery ? baseDeliveryFee : ecoSaving);
+
+  /// Nutrition of the whole cart.
+  int get calories => _lines.values.fold(0, (s, l) => s + l.item.calories * l.qty);
+  int get protein => _lines.values.fold(0, (s, l) => s + l.item.protein * l.qty);
 
   static double _round(double v) => (v * 100).round() / 100;
   static String _rupees(double v) => '₹${v.ceil()}';
@@ -141,6 +155,8 @@ class CartController extends ChangeNotifier {
                 price: l.item.price,
                 qty: l.qty,
                 isVeg: l.item.isVeg,
+                calories: l.item.calories,
+                protein: l.item.protein,
               ))
           .toList(),
       subtotal: subtotal,
@@ -159,7 +175,9 @@ class CartController extends ChangeNotifier {
       memberIds: [customer.id],
       note: note.trim(),
       prepMinutes: prep,
-      travelMinutes: km == null ? math.max(8, r.deliveryMinutes - prep) : DeliveryModel.travelMinutes(km),
+      travelMinutes: (km == null ? math.max(8, r.deliveryMinutes - prep) : DeliveryModel.travelMinutes(km)) +
+          (eco ? AppConfig.ecoExtraMinutes : 0),
+      eco: eco,
       distanceKm: km == null ? 0 : (km * 100).round() / 100,
     );
   }

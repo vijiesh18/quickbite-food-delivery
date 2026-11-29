@@ -73,6 +73,15 @@ class _TrackingBody extends StatelessWidget {
           const SizedBox(height: 14),
         ],
         if (o.status.isActive && o.status != OrderStatus.placed && isHost) HandoverCodeCard(order: o),
+        if (o.eco && o.status.isActive && !o.isPickup)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 14),
+            child: InfoBanner(
+              icon: Icons.eco_rounded,
+              color: AppColors.success,
+              text: "Eco delivery: your rider may bring another customer's order on the same trip. Thanks for cutting traffic and emissions! 🌿",
+            ),
+          ),
         if (o.riderName != null && o.status.isActive && !o.isPickup)
           AppCard(
             margin: const EdgeInsets.only(bottom: 14),

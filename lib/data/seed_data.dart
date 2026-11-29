@@ -231,7 +231,60 @@ FoodItem _f(
       isVeg: veg,
       isPopular: popular,
       calories: cal,
+      protein: _kProtein['f_${rid.substring(2)}_$n'] ?? 0,
     );
+
+/// Estimated grams of protein per portion of each sample dish.
+const _kProtein = <String, int>{
+  'f_spice_1': 32,
+  'f_spice_2': 22,
+  'f_spice_3': 30,
+  'f_spice_4': 14,
+  'f_spice_5': 7,
+  'f_spice_6': 4,
+  'f_burger_1': 34,
+  'f_burger_2': 44,
+  'f_burger_3': 22,
+  'f_burger_4': 5,
+  'f_burger_5': 9,
+  'f_burger_6': 30,
+  'f_pizza_1': 30,
+  'f_pizza_2': 28,
+  'f_pizza_3': 40,
+  'f_pizza_4': 26,
+  'f_pizza_5': 9,
+  'f_pizza_6': 7,
+  'f_wok_1': 12,
+  'f_wok_2': 28,
+  'f_wok_3': 9,
+  'f_wok_4': 11,
+  'f_wok_5': 22,
+  'f_wok_6': 4,
+  'f_tokyo_1': 24,
+  'f_tokyo_2': 7,
+  'f_tokyo_3': 38,
+  'f_tokyo_4': 26,
+  'f_tokyo_5': 22,
+  'f_tokyo_6': 6,
+  'f_sugar_1': 8,
+  'f_sugar_2': 5,
+  'f_sugar_3': 8,
+  'f_sugar_4': 7,
+  'f_sugar_5': 4,
+  'f_sugar_6': 6,
+  'f_green_1': 36,
+  'f_green_2': 18,
+  'f_green_3': 38,
+  'f_green_4': 15,
+  'f_green_5': 2,
+  'f_green_6': 14,
+  'f_dosa_1': 9,
+  'f_dosa_2': 9,
+  'f_dosa_3': 12,
+  'f_dosa_4': 16,
+  'f_dosa_5': 5,
+  'f_dosa_6': 3,
+};
 
 List<FoodItem> seedFoods() => [
       // Spice Route
@@ -298,6 +351,93 @@ List<FoodItem> seedFoods() => [
       _f('r_dosa', 5, 'Rava Kesari', 'Warm semolina pudding with ghee, cashews and saffron.', 79, 'dessert', '🍮', rating: 4.4, count: 640, cal: 330),
       _f('r_dosa', 6, 'Filter Coffee', 'Strong decoction coffee with frothy hot milk, served the traditional way.', 49, 'drinks', '☕', rating: 4.8, count: 2890, cal: 90),
     ];
+
+/// A few weeks of past orders for the demo customer, so "Your usual",
+/// QuickBite AI's memory and the nutrition tracker have something to show.
+/// Dosa breakfasts, biryani dinners and a salad lunch, at realistic times.
+List<FoodOrder> seedHistory({DateTime? now}) {
+  final today = now ?? DateTime.now();
+  final foods = {for (final f in seedFoods()) f.id: f};
+  final restaurants = {for (final r in seedRestaurants()) r.id: r};
+  final customer = seedUsers().first;
+  final home = customer.addresses.first;
+  FoodOrder order(String id, int daysAgo, int hour, int minute, String rid, Map<String, int> items, {int? rating}) {
+    final r = restaurants[rid]!;
+    final day = today.subtract(Duration(days: daysAgo));
+    final at = DateTime(day.year, day.month, day.day, hour, minute);
+    final lines = [
+      for (final e in items.entries)
+        OrderLine(
+          foodId: e.key,
+          name: foods[e.key]!.name,
+          emoji: foods[e.key]!.emoji,
+          color: foods[e.key]!.color,
+          price: foods[e.key]!.price,
+          qty: e.value,
+          isVeg: foods[e.key]!.isVeg,
+          calories: foods[e.key]!.calories,
+          protein: foods[e.key]!.protein,
+        ),
+    ];
+    final subtotal = lines.fold<double>(0, (s, l) => s + l.total);
+    final taxes = (subtotal * 0.05 * 100).round() / 100;
+    final ms = at.millisecondsSinceEpoch;
+    const min = 60000;
+    return FoodOrder(
+      id: id,
+      customerId: customer.id,
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      restaurantId: r.id,
+      restaurantName: r.name,
+      restaurantEmoji: r.emoji,
+      restaurantColor: r.color,
+      restaurantAddress: r.address,
+      restaurantLat: r.latitude,
+      restaurantLng: r.longitude,
+      restaurantOwnerId: r.ownerId,
+      riderId: 'u_rider',
+      riderName: 'Ravi Kumar',
+      riderPhone: '+91 99001 22334',
+      lines: lines,
+      subtotal: subtotal,
+      deliveryFee: r.deliveryFee,
+      platformFee: 5,
+      taxes: taxes,
+      discount: 0,
+      total: subtotal + r.deliveryFee + 5 + taxes,
+      address: home,
+      payment: PaymentMethod.upi,
+      status: OrderStatus.delivered,
+      createdAtMs: ms,
+      statusTimes: {
+        OrderStatus.placed.name: ms,
+        OrderStatus.accepted.name: ms + 2 * min,
+        OrderStatus.preparing.name: ms + 3 * min,
+        OrderStatus.ready.name: ms + 15 * min,
+        OrderStatus.pickedUp.name: ms + 18 * min,
+        OrderStatus.delivered.name: ms + 31 * min,
+      },
+      riderProgress: 1,
+      rating: rating,
+      handover: 'otp',
+      memberIds: [customer.id],
+      distanceKm: 3.2,
+    );
+  }
+
+  const dosa = {'f_dosa_1': 1, 'f_dosa_6': 1};
+  const biryani = {'f_spice_1': 1, 'f_spice_6': 1};
+  return [
+    order('QBH00001', 0, 8, 20, 'r_dosa', dosa, rating: 5),
+    order('QBH00002', 2, 20, 40, 'r_spice', biryani, rating: 5),
+    order('QBH00003', 3, 8, 45, 'r_dosa', dosa),
+    order('QBH00004', 4, 13, 10, 'r_green', {'f_green_2': 1, 'f_green_5': 1}, rating: 4),
+    order('QBH00005', 6, 9, 5, 'r_dosa', dosa, rating: 5),
+    order('QBH00006', 9, 21, 0, 'r_spice', biryani),
+    order('QBH00007', 12, 8, 30, 'r_dosa', {'f_dosa_3': 1, 'f_dosa_6': 1}),
+  ].where((o) => o.createdAt.isBefore(today)).toList();
+}
 
 /// Sample end-of-day surplus deals. Their pickup window is always "from now
 /// for the next few hours", so the demo has live deals at any time of day.
